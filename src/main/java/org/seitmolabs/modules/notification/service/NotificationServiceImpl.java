@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 
 import com.mongodb.MongoException;
 import com.mongodb.ReadPreference;
+import org.bson.Document;
 import org.seitmolabs.common.dto.CreateNotificationRequest;
 import org.seitmolabs.modules.notification.domain.Notification;
 import org.seitmolabs.modules.notification.domain.NotificationAction;
@@ -17,6 +18,7 @@ import org.seitmolabs.modules.notification.dto.NotificationSearchRequest;
 import org.seitmolabs.modules.notification.dto.NotificationSearchResult;
 import org.seitmolabs.modules.notification.factory.NotificationFactory;
 import org.seitmolabs.modules.notification.repositories.MongoNotificationRepository;
+import org.seitmolabs.modules.notification.repositories.NotificationMongoConfiguration;
 import org.seitmolabs.modules.notification.repositories.NotificationSearchCache;
 import org.seitmolabs.modules.notification.outbox.domain.OutboxEvent;
 import org.seitmolabs.modules.categories.repositories.CategoryDbRepository;
@@ -25,6 +27,7 @@ import org.seitmolabs.modules.user.repository.UserRepository;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -188,15 +191,17 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     public Notification applyRule(Long id, Long ruleId, String actorId) {
-        return inTransaction(() -> applyRuleInTransaction(id, ruleId, actorId));
+        return inTransaction(() -> {
+            ProcessingRule rule = mongoTemplate.findById(ruleId, ProcessingRule.class);
+            if (rule == null) {
+                throw new ResourceNotFoundException("Правило обработки не найдено: " + ruleId);
+            }
+            return applyRuleInTransaction(id, rule, actorId);
+        });
     }
 
-    private Notification applyRuleInTransaction(Long id, Long ruleId, String actorId) {
-        ProcessingRule rule = mongoTemplate.findById(ruleId, ProcessingRule.class);
-        if (rule == null) {
-            throw new ResourceNotFoundException("Правило обработки не найдено: " + ruleId);
-        }
-
+    private Notification applyRuleInTransaction(Long id, ProcessingRule rule, String actorId) {
+        Long ruleId = rule.id();
         Query matchingNotification = Query.query(Criteria.where("id").is(id)
                 .and("sourceEventType").is(rule.eventType()).and("processingRuleId").ne(ruleId));
         NotificationAction action = new NotificationAction(
@@ -243,20 +248,34 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     public void deliver(OutboxEvent event) {
+        String eventId = event.getId().toString();
+        Query delivery = Query.query(Criteria.where("_id").is(eventId));
         Long categoryId = categoryRepository.findBySystemCode(Category.BOOKING_CODE)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Системная категория уведомлений не найдена: " + Category.BOOKING_CODE))
                 .getId();
         try {
             inTransaction(() -> {
+                // Keep the receipt even if the recipient later deletes the notification.
+                mongoTemplate.insert(new Document("_id", eventId), NotificationMongoConfiguration.DELIVERIES);
                 Notification notification = notificationFactory.createSystem(event, categoryId);
                 notificationRepository.insert(notification);
-                searchCache.invalidate(notification.getUserId());
+                // Notifications store one rule ID, so ties use the smallest ID.
+                ProcessingRule rule = mongoTemplate.findOne(
+                        Query.query(Criteria.where("eventType").is(event.getEventType().name()))
+                                .with(Sort.by("id")),
+                        ProcessingRule.class);
+                if (rule == null) {
+                    searchCache.invalidate(notification.getUserId());
+                } else {
+                    applyRuleInTransaction(notification.getId(), rule, "system");
+                }
                 return null;
             });
         } catch (DuplicateKeyException exception) {
             // A duplicate insert aborts the transaction. Confirm the existing delivery afterwards.
-            if (!notificationRepository.existsBySourceEventId(event.getId().toString())) {
+            if (!mongoTemplate.exists(delivery, NotificationMongoConfiguration.DELIVERIES)
+                    && !notificationRepository.existsBySourceEventId(eventId)) {
                 throw exception;
             }
         }

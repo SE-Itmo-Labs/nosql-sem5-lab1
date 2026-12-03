@@ -29,18 +29,21 @@ import org.springframework.stereotype.Component;
 public class NotificationMongoConfiguration implements BeforeConvertCallback<Notification>, InitializingBean {
 
     private static final String SEQUENCES = "sequences";
+    public static final String DELIVERIES = "notification_deliveries";
 
     private final MongoDatabaseFactory databaseFactory;
 
     @Override
     public void afterPropertiesSet() {
         var database = databaseFactory.getMongoDatabase();
-        try {
-            database.createCollection(NotificationSearchCache.VERSIONS);
-        } catch (MongoCommandException exception) {
-            // A collection must exist before it is updated by a snapshot transaction.
-            if (exception.getErrorCode() != 48) { // NamespaceExists
-                throw exception;
+        // Collections must exist before they are written in a snapshot transaction.
+        for (String collection : List.of(NotificationSearchCache.VERSIONS, DELIVERIES)) {
+            try {
+                database.createCollection(collection);
+            } catch (MongoCommandException exception) {
+                if (exception.getErrorCode() != 48) { // NamespaceExists
+                    throw exception;
+                }
             }
         }
         var notifications = database.getCollection(Notification.COLLECTION_NAME);

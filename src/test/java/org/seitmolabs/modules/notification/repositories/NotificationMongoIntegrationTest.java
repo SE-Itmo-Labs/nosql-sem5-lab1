@@ -31,6 +31,7 @@ import org.seitmolabs.modules.auth.filters.SimpleAuthFilter;
 import org.seitmolabs.modules.booking.order.config.BookingMongoConfiguration;
 import org.seitmolabs.modules.categories.domain.Category;
 import org.seitmolabs.modules.categories.repositories.CategoryDbRepository;
+import org.seitmolabs.modules.notification.domain.ProcessingRule;
 import org.seitmolabs.modules.notification.controller.AdminNotificationController;
 import org.seitmolabs.modules.notification.controller.AdminNotificationAnalyticsController;
 import org.seitmolabs.modules.notification.controller.NotificationController;
@@ -203,36 +204,90 @@ class NotificationMongoIntegrationTest {
     }
 
     @Test
-    void rollsBackTheNotificationWhenMongoRejectsTheRuleUpdate() throws Exception {
+    void appliesEachConfiguredRuleOnDeliveryAndCountsEachEventOnce() throws Exception {
+        String database = DATABASE + "_automatic_rules";
+        User recipient = new User();
+        recipient.setUsername("reader");
+        try (MongoClient client = MongoClients.create(mongoUri());
+             var context = openContext(client, database, recipient)) {
+            var service = context.getBean(NotificationService.class);
+            var db = client.getDatabase(database);
+            var rules = db.getCollection("processing_rules");
+            var notifications = db.getCollection("notifications");
+            var cases = List.of(
+                    new ProcessingRule(7L, "Подтверждение", OutboxEventType.ORDER_CONFIRMED,
+                            List.of("booking", "confirmed"), 0L, null),
+                    new ProcessingRule(8L, "Отмена", OutboxEventType.ORDER_CANCELLED,
+                            List.of("booking", "cancelled"), 0L, null),
+                    new ProcessingRule(9L, "Удержание", OutboxEventType.SEAT_HOLD_CREATED,
+                            List.of("booking", "seat-hold"), 0L, null));
+            for (var rule : cases) {
+                var ruleId = new Document("_id", rule.id());
+                rules.insertOne(new Document(ruleId).append("name", rule.name())
+                        .append("eventType", rule.eventType().name())
+                        .append("tagsToAdd", rule.tagsToAdd()).append("appliedCount", rule.appliedCount()));
+                var event = ruleEvent(recipient, rule.eventType());
+                var source = new Document("sourceEventId", event.getId().toString());
+
+                service.deliver(event);
+                service.deliver(event);
+
+                var notification = notifications.find(source).first();
+                assertThat(notification.getLong("processingRuleId")).isEqualTo(rule.id());
+                assertThat(notification.getList("tags", String.class)).containsExactlyElementsOf(rule.tagsToAdd());
+                assertThat(notification.getList("actionLog", Document.class)).satisfiesExactly(
+                        entry -> assertJournalEntry(entry, "CREATED", "system"),
+                        entry -> {
+                            assertJournalEntry(entry, "RULE_APPLIED", "system");
+                            assertThat(entry.getLong("processingRuleId")).isEqualTo(rule.id());
+                        });
+                assertThat(rules.find(ruleId).first().getLong("appliedCount")).isEqualTo(1L);
+
+                service.delete(notification.getLong("_id"), recipient.getUsername());
+                service.deliver(event);
+                assertThat(notifications.countDocuments(source)).isZero();
+                assertThat(rules.find(ruleId).first().getLong("appliedCount")).isEqualTo(1L);
+            }
+        }
+    }
+
+    @Test
+    void rollsBackDeliveryWhenMongoRejectsTheRuleUpdate() throws Exception {
         String database = DATABASE + "_rule_rollback";
         User recipient = new User();
         recipient.setUsername("reader");
-        UUID eventId = UUID.randomUUID();
         try (MongoClient client = MongoClients.create(mongoUri());
              var context = openContext(client, database, recipient)) {
             var db = client.getDatabase(database);
             var rules = db.getCollection("processing_rules");
             rules.insertOne(confirmationRule().append("appliedCount", 0L));
-            // The existing rule passes validation, but incrementing its counter fails inside the transaction.
+            // Reject the increment after the notification has been inserted in the transaction.
             db.runCommand(new Document("collMod", "processing_rules").append("validator",
                     new Document("appliedCount", new Document("$lte", 0))));
             var service = context.getBean(NotificationService.class);
-            service.deliver(OutboxEvent.builder().id(eventId).username(recipient.getUsername())
-                    .eventType(OutboxEventType.ORDER_CONFIRMED).title("Заказ").message("Подтверждён").build());
-            var api = MockMvcBuilders.standaloneSetup(new NotificationController(service)).build();
-            assertSearch(api, recipient, "MISS", 1);
+            var event = ruleEvent(recipient, OutboxEventType.ORDER_CONFIRMED);
             var notifications = db.getCollection("notifications");
-            var source = new Document("sourceEventId", eventId.toString());
-            var notificationBefore = notifications.find(source).first();
-            var ruleBefore = rules.find(new Document("_id", 7L)).first();
+            var source = new Document("sourceEventId", event.getId().toString());
+            var ruleId = new Document("_id", 7L);
+            var ruleBefore = rules.find(ruleId).first();
 
-            assertThatThrownBy(() -> service.applyRule(notificationBefore.getLong("_id"), 7L, "admin"))
+            assertThatThrownBy(() -> service.deliver(event))
                     .rootCause().isInstanceOfSatisfying(MongoWriteException.class,
                             error -> assertThat(error.getCode()).isEqualTo(121));
-            assertThat(notifications.find(source).first()).isEqualTo(notificationBefore);
-            assertThat(rules.find(new Document("_id", 7L)).first()).isEqualTo(ruleBefore);
-            assertSearch(api, recipient, "HIT", 1);
+            assertThat(notifications.find(source).first()).isNull();
+            assertThat(rules.find(ruleId).first()).isEqualTo(ruleBefore);
+
+            // The rolled-back delivery can be retried after the rule becomes writable.
+            db.runCommand(new Document("collMod", "processing_rules").append("validator", new Document()));
+            service.deliver(event);
+            assertThat(notifications.countDocuments(source)).isEqualTo(1);
+            assertThat(rules.find(ruleId).first().getLong("appliedCount")).isEqualTo(1L);
         }
+    }
+
+    private OutboxEvent ruleEvent(User recipient, OutboxEventType eventType) {
+        return OutboxEvent.builder().id(UUID.randomUUID()).username(recipient.getUsername())
+                .eventType(eventType).title("Бронирование").message("Обновление бронирования").build();
     }
 
     @Test
