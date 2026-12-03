@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -27,6 +28,8 @@ import org.seitmolabs.modules.booking.hold.repository.HoldOutboxRepository;
 import org.seitmolabs.modules.booking.hold.service.HoldOutboxProcessor;
 import org.seitmolabs.modules.categories.domain.Category;
 import org.seitmolabs.modules.categories.repositories.CategoryCacheRepository;
+import org.seitmolabs.modules.consistency.topology.RedisNodeRegistry;
+import org.seitmolabs.modules.consistency.topology.RedisReplicaReader;
 import org.seitmolabs.modules.notification.domain.Notification;
 import org.seitmolabs.modules.notification.domain.NotificationStatus;
 import org.seitmolabs.modules.notification.repositories.NotificationRepository;
@@ -43,7 +46,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
-import org.seitmolabs.modules.consistency.topology.RedisNodeRegistry;
 
 import tools.jackson.databind.json.JsonMapper;
 

@@ -3,8 +3,8 @@ package org.seitmolabs.modules.consistency.service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import jakarta.persistence.EntityNotFoundException;
 
+import org.seitmolabs.common.exceptions.ResourceNotFoundException;
 import org.seitmolabs.modules.booking.hold.service.SeatHoldService;
 import org.seitmolabs.modules.consistency.dto.HoldReplicationResponse;
 import org.seitmolabs.modules.consistency.dto.HoldReplicationResponse.Node;
@@ -30,7 +30,7 @@ public class HoldReplicationService {
         String key = "hold:" + holdId;
         String expected = primary.opsForValue().get(key);
         if (expected == null) {
-            throw new EntityNotFoundException("Удержание не найдено или истекло: " + holdId);
+            throw new ResourceNotFoundException("Удержание не найдено или истекло: " + holdId);
         }
 
         List<Node> nodes = new ArrayList<>();

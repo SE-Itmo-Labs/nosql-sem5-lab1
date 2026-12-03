@@ -46,13 +46,19 @@ docker compose --env-file credentials.env up -d --build
 docker compose --env-file credentials.env exec mongodb mongosh somedb_mongo
 ```
 
-## Попасть в Redis
-
-`redis_container`, `redis_replica1_container`, `redis_replica2_container` 
+## Composs
 
 ```bash
-docker exec -it redis_container redis-cli
+mongodb://mongodb:27017/somedb_mongo?replicaSet=rs0
+```
 
+## Попасть в Redis
+
+Compose добавляет к имени контейнера имя проекта. Для подключения используй
+имя сервиса `redis-db`, `redis-replica-1` или `redis-replica-2`.
+
+```bash
+docker compose --env-file credentials.env exec redis-db redis-cli
 ```
 
 После запуска:
