@@ -76,4 +76,5 @@ export interface NotificationReadSummary {
 export interface NotificationReadAnalytics {
   summary: NotificationReadSummary
   byDay: (NotificationReadSummary & { day: string })[]
+  topTags: { tag: string, count: number }[]
 }

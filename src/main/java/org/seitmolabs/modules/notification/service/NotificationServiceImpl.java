@@ -255,6 +255,8 @@ public class NotificationServiceImpl implements NotificationService {
                         "Системная категория уведомлений не найдена: " + Category.BOOKING_CODE))
                 .getId();
         try {
+
+            // транзакция
             inTransaction(() -> {
                 // Keep the receipt even if the recipient later deletes the notification.
                 mongoTemplate.insert(new Document("_id", eventId), NotificationMongoConfiguration.DELIVERIES);

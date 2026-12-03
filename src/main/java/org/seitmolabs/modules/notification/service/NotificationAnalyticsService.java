@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class NotificationAnalyticsService {
+    private static final int TOP_TAGS_LIMIT = 10;
+
     private final MongoTemplate mongoTemplate;
 
     public NotificationReadAnalytics readTimes(int days) {
@@ -47,7 +49,7 @@ public class NotificationAnalyticsService {
                 Aggregation.match(period),
                 Aggregation.stage(firstRead),
                 Aggregation.stage(Document.parse("""
-                        { "$project": { "createdAt": 1,
+                        { "$project": { "createdAt": 1, "tags": 1,
                           "elapsedMs": { "$subtract": ["$firstReadAt", "$createdAt"] } } }
                         """)),
                 Aggregation.stage(new Document("$facet", new Document("summary", List.of(
@@ -58,14 +60,30 @@ public class NotificationAnalyticsService {
                                 Document.parse("""
                                         { "$project": { "_id": 0, "day": "$_id", "totalCount": 1,
                                           "readCount": 1, "averageMs": 1 } }
-                                        """)))))
+                                        """)))
+                        .append("topTags", topTagsPipeline())))
         );
         var result = mongoTemplate.aggregate(aggregation, Notification.COLLECTION_NAME, Facets.class)
                 .getUniqueMappedResult();
         if (result == null || result.summary().isEmpty()) {
-            return new NotificationReadAnalytics(new NotificationReadAnalytics.Summary(0, 0, null), List.of());
+            return new NotificationReadAnalytics(new NotificationReadAnalytics.Summary(0, 0, null),
+                    List.of(), List.of());
         }
-        return new NotificationReadAnalytics(result.summary().getFirst(), result.byDay());
+        return new NotificationReadAnalytics(result.summary().getFirst(), result.byDay(), result.topTags());
+    }
+
+    private List<Document> topTagsPipeline() {
+        // Deduplicate legacy arrays so one notification contributes at most once per tag.
+        return List.of(
+                Document.parse("""
+                        { "$project": { "tags": { "$setUnion": [{ "$ifNull": ["$tags", []] }, []] } } }
+                        """),
+                new Document("$unwind", "$tags"),
+                new Document("$match", new Document("tags", new Document("$regex", "\\S"))),
+                new Document("$group", new Document("_id", "$tags").append("count", new Document("$sum", 1))),
+                new Document("$sort", new Document("count", -1).append("_id", 1)),
+                new Document("$limit", TOP_TAGS_LIMIT),
+                new Document("$project", new Document("_id", 0).append("tag", "$_id").append("count", 1)));
     }
 
     private Document countReads(Document groupKey) {
@@ -77,6 +95,8 @@ public class NotificationAnalyticsService {
                 .append("averageMs", new Document("$avg", "$elapsedMs")));
     }
 
-    private record Facets(List<NotificationReadAnalytics.Summary> summary, List<NotificationReadAnalytics.Day> byDay) {
+    private record Facets(List<NotificationReadAnalytics.Summary> summary,
+                          List<NotificationReadAnalytics.Day> byDay,
+                          List<NotificationReadAnalytics.TagFrequency> topTags) {
     }
 }

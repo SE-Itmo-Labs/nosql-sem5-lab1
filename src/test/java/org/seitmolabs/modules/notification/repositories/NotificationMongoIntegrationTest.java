@@ -416,11 +416,14 @@ class NotificationMongoIntegrationTest {
             client.getDatabase(database).getCollection("notifications").insertMany(List.of(
                     analyticsFixture("alice", created, List.of(
                             readAction(created.plusSeconds(90)), readAction(created.plusSeconds(30)),
-                            readAction(created.minusSeconds(1)))),
+                            readAction(created.minusSeconds(1))))
+                            .append("tags", List.of("booking", "booking", "confirmed", "", "  ")),
                     analyticsFixture("bob", created.minusSeconds(86400),
-                            List.of(readAction(created.minusSeconds(86400).plusSeconds(90)))),
+                            List.of(readAction(created.minusSeconds(86400).plusSeconds(90))))
+                            .append("tags", List.of("cancelled", "booking")),
                     analyticsFixture("bob", created, List.of(new Document("type", "READ"))),
                     analyticsFixture("alice", created.minusSeconds(8 * 86400L), List.of())
+                            .append("tags", List.of("outside-period"))
             ));
             var service = new NotificationAnalyticsService(new MongoTemplate(
                     new SimpleMongoClientDatabaseFactory(client, database)));
@@ -435,7 +438,14 @@ class NotificationMongoIntegrationTest {
                     .andExpect(jsonPath("$.summary.averageMs").value(60_000.0))
                     .andExpect(jsonPath("$.byDay[0].day").value(today.toString()))
                     .andExpect(jsonPath("$.byDay[0].averageMs").value(30_000.0))
-                    .andExpect(jsonPath("$.byDay[1].averageMs").value(90_000.0));
+                    .andExpect(jsonPath("$.byDay[1].averageMs").value(90_000.0))
+                    .andExpect(jsonPath("$.topTags.length()").value(3))
+                    .andExpect(jsonPath("$.topTags[0].tag").value("booking"))
+                    .andExpect(jsonPath("$.topTags[0].count").value(2))
+                    .andExpect(jsonPath("$.topTags[1].tag").value("cancelled"))
+                    .andExpect(jsonPath("$.topTags[1].count").value(1))
+                    .andExpect(jsonPath("$.topTags[2].tag").value("confirmed"))
+                    .andExpect(jsonPath("$.topTags[2].count").value(1));
             api.perform(get(endpoint).param("days", "91").requestAttr(CURRENT_USER, admin))
                     .andExpect(status().isBadRequest());
             api.perform(get(endpoint).requestAttr(CURRENT_USER, reader)).andExpect(status().isForbidden());

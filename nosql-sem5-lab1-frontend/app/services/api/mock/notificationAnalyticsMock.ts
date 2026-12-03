@@ -21,11 +21,16 @@ export const readAnalytics = (notifications: MockNotification[], days: number): 
   const start = new Date(end)
   start.setUTCDate(start.getUTCDate() - days)
   const daysWithNotifications = new Map<string, ReadCounts>()
+  const tagCounts = new Map<string, number>()
   const totals = emptyCounts()
 
   for (const notification of notifications) {
     const createdAt = new Date(notification.createdAt)
     if (!(createdAt >= start && createdAt < end)) continue
+
+    for (const tag of new Set(notification.tags ?? [])) {
+      if (tag.trim()) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1)
+    }
 
     const firstRead = (notification.actionLog ?? []).reduce((earliest, action) => {
       const at = action.at ? Date.parse(action.at) : NaN
@@ -48,5 +53,9 @@ export const readAnalytics = (notifications: MockNotification[], days: number): 
     byDay: [...daysWithNotifications.entries()]
       .sort(([left], [right]) => right.localeCompare(left))
       .map(([day, counts]) => ({ day, ...summarize(counts) })),
+    topTags: [...tagCounts.entries()]
+      .sort(([left, leftCount], [right, rightCount]) => rightCount - leftCount || (left < right ? -1 : 1))
+      .slice(0, 10)
+      .map(([tag, count]) => ({ tag, count })),
   }
 }
