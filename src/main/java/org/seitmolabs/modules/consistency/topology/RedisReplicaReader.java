@@ -19,7 +19,6 @@ import java.util.function.Function;
 public class RedisReplicaReader {
 
     private final RedisNodeRegistry redisNodeRegistry;
-    private final StringRedisTemplate primaryTemplate;
 
     private final AtomicInteger nextIndex = new AtomicInteger();
 
@@ -33,7 +32,7 @@ public class RedisReplicaReader {
         List<RedisNodeClient> replicas = redisNodeRegistry.replicas();
 
         if (replicas.isEmpty()) {
-            return operation.apply(primaryTemplate);
+            return operation.apply(redisNodeRegistry.primary().template());
         }
 
         int start = Math.floorMod(
@@ -45,18 +44,13 @@ public class RedisReplicaReader {
             RedisNodeClient replica =
                     replicas.get((start + offset) % replicas.size());
 
-        try {
-            return operation.apply(replica.template());
-        } catch (DataAccessResourceFailureException
-                 | QueryTimeoutException exception) {
-            log.warn(
-                    "Ошибка чтения Redis-реплики {}",
-                    replica.id().value(),
-                    exception
-            );
-        }
+            try {
+                return operation.apply(replica.template());
+            } catch (DataAccessResourceFailureException | QueryTimeoutException exception) {
+                log.warn("Ошибка чтения Redis-реплики {}", replica.id().value(), exception);
+            }
         }
 
-        return operation.apply(primaryTemplate);
+        return operation.apply(redisNodeRegistry.primary().template());
     }
 }

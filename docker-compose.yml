@@ -115,8 +115,6 @@ services:
       mongodb-init:
         condition: service_completed_successfully
     environment:
-      - SPRING_DATA_REDIS_HOST=redis-db
-      - SPRING_DATA_REDIS_PORT=6379
 
       - REDIS_REPLICA1_HOST=redis-replica-1
       - REDIS_REPLICA1_PORT=6379

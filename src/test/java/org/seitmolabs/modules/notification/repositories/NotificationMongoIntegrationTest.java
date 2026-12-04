@@ -52,7 +52,9 @@ import org.springframework.data.mongodb.MongoDatabaseFactory;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.SimpleMongoClientDatabaseFactory;
 import org.springframework.data.mongodb.repository.config.EnableMongoRepositories;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.redisson.api.RedissonClient;
+import org.redisson.spring.data.connection.RedissonConnectionFactory;
+import org.seitmolabs.RedisTestSupport;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -497,10 +499,13 @@ class NotificationMongoIntegrationTest {
         var context = new AnnotationConfigApplicationContext();
         context.registerBean(MongoDatabaseFactory.class, () -> new SimpleMongoClientDatabaseFactory(client, database));
         context.registerBean(MongoTemplate.class, () -> new MongoTemplate(context.getBean(MongoDatabaseFactory.class)));
-        context.registerBean(LettuceConnectionFactory.class,
-                () -> new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        context.registerBean(RedissonClient.class,
+                () -> RedisTestSupport.client(REDIS.getHost(), REDIS.getMappedPort(6379)),
+                bean -> bean.setDestroyMethodName("shutdown"));
+        context.registerBean(RedissonConnectionFactory.class,
+                () -> new RedissonConnectionFactory(context.getBean(RedissonClient.class)));
         context.registerBean(StringRedisTemplate.class,
-                () -> new StringRedisTemplate(context.getBean(LettuceConnectionFactory.class)));
+                () -> new StringRedisTemplate(context.getBean(RedissonConnectionFactory.class)));
         context.registerBean(JsonMapper.class, () -> JsonMapper.builder().findAndAddModules().build());
         context.registerBean(UserRepository.class, () -> users);
         context.registerBean(CategoryDbRepository.class, () -> categories);

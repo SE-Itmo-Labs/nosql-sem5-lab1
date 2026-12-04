@@ -1,23 +1,19 @@
 package org.seitmolabs.modules.booking.hold.repository;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
-import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
+import org.redisson.client.protocol.RedisCommands;
+import org.seitmolabs.modules.consistency.topology.RedisSessions;
+import org.springframework.data.redis.RedisSystemException;
 import org.seitmolabs.modules.booking.hold.domain.SeatHold;
 import org.seitmolabs.modules.catalog.seat.domain.Seat;
 import org.seitmolabs.modules.notification.outbox.domain.OutboxEvent;
 import org.seitmolabs.modules.notification.outbox.domain.OutboxEventType;
-import org.springframework.data.redis.connection.RedisConnection;
-import org.springframework.data.redis.connection.ReturnType;
-import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Repository;
@@ -35,20 +31,20 @@ public class SeatHoldRepository {
 
     // WATCH handles concurrent reservations. This single queued command compensates write failures
     // because Redis EXEC does not roll back commands that have already succeeded.
-    private static final byte[] WRITE_HOLD = utf8("""
+    private static final String WRITE_HOLD = """
             local event = ARGV[4]
             local lastHoldKey = event and #KEYS - 1 or #KEYS
             local time = redis.call('TIME')
             if tonumber(ARGV[1]) <= tonumber(time[1]) * 1000 + math.floor(time[2] / 1000) then
-                return redis.error_reply('Hold expiration must be in the future')
+                return 'Hold expiration must be in the future'
             end
             if event then
                 local streamType = redis.call('TYPE', KEYS[#KEYS]).ok
                 if streamType ~= 'none' and streamType ~= 'stream' then
-                    return redis.error_reply('Outbox key must be a stream')
+                    return 'Outbox key must be a stream'
                 end
                 if streamType == 'stream' and redis.call('PTTL', KEYS[#KEYS]) ~= -1 then
-                    return redis.error_reply('Outbox stream must not expire')
+                    return 'Outbox stream must not expire'
                 end
             end
 
@@ -71,10 +67,10 @@ public class SeatHoldRepository {
                 for index = 1, lastHoldKey do
                     redis.call('DEL', KEYS[index])
                 end
-                return redis.error_reply(failure)
+                return failure
             end
             return 1
-            """);
+            """;
 
     private static final DefaultRedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>("""
             if redis.call('EXISTS', KEYS[1]) == 0 then
@@ -91,6 +87,7 @@ public class SeatHoldRepository {
 
     private final StringRedisTemplate redisTemplate;
     private final JsonMapper jsonMapper;
+    private final RedisSessions sessions;
 
     public boolean createWithEvent(SeatHold hold, OutboxEvent event) {
         return createWithReplicationCheck(hold, event, false).created();
@@ -116,85 +113,59 @@ public class SeatHoldRepository {
         }
 
         List<String> holdKeys = keys(hold);
-        List<String> command = new ArrayList<>(holdKeys);
+        List<Object> scriptArgs = new ArrayList<>();
+        scriptArgs.add(WRITE_HOLD);
+        scriptArgs.add(eventJson == null ? holdKeys.size() : holdKeys.size() + 1);
+        scriptArgs.addAll(holdKeys);
         if (eventJson != null) {
-            command.add(HoldOutboxRepository.STREAM_KEY);
+            scriptArgs.add(HoldOutboxRepository.STREAM_KEY);
         }
-        int keyCount = command.size();
-        command.add(Long.toString(expiresAt.toEpochMilli()));
-        command.add(serialize(hold));
-        command.add(hold.id());
+        scriptArgs.add(expiresAt.toEpochMilli());
+        scriptArgs.add(serialize(hold));
+        scriptArgs.add(hold.id());
         if (eventJson != null) {
-            command.add(eventJson);
+            scriptArgs.add(eventJson);
         }
 
-        byte[][] watchedKeys = holdKeys.stream().map(SeatHoldRepository::utf8).toArray(byte[][]::new);
-        byte[][] keysAndArgs = command.stream().map(SeatHoldRepository::utf8).toArray(byte[][]::new);
-        MeasuredCreation result = redisTemplate.execute((RedisCallback<MeasuredCreation>) connection ->
-                watchAndCreate(connection, watchedKeys, keyCount, keysAndArgs, wait));
-        if (result == null) {
-            throw new IllegalStateException("Redis не вернул результат создания удержания");
-        }
-        return result;
+        return sessions.execute(connection -> watchAndCreate(connection, holdKeys, scriptArgs, wait));
     }
 
-    private MeasuredCreation watchAndCreate(RedisConnection connection, byte[][] watchedKeys, int keyCount,
-            byte[][] keysAndArgs, boolean wait) {
-        connection.watch(watchedKeys);
-        boolean execStarted = false;
-        try {
-            Long existing = connection.keyCommands().exists(watchedKeys);
-            if (existing == null) {
-                throw new IllegalStateException("Redis не вернул результат проверки ключей удержания");
-            }
-            if (existing > 0) {
-                return new MeasuredCreation(false, null, 0L, "NOT_REQUESTED");
-            }
-
-            connection.multi();
-            connection.scriptingCommands().eval(WRITE_HOLD, ReturnType.INTEGER, keyCount, keysAndArgs);
-
-            // Capture the dedicated transaction connection before EXEC switches Lettuce back to the shared one.
-            @SuppressWarnings("unchecked")
-            var commands = wait ? (RedisClusterAsyncCommands<byte[], byte[]>) connection.getNativeConnection() : null;
-            execStarted = true;
-            List<Object> committed = connection.exec();
-            if (committed == null || committed.isEmpty()) {
-                return new MeasuredCreation(false, null, 0L, "NOT_REQUESTED");
-            }
-            if (!Long.valueOf(1).equals(committed.getFirst())) {
-                throw new IllegalStateException("Redis вернул неожиданный результат создания удержания");
-            }
-            return commands == null ? new MeasuredCreation(true, null, 0L, "NOT_REQUESTED")
-                    : waitForReplica(commands);
-        } finally {
-            if (connection.isQueueing()) {
-                connection.discard();
-            } else if (!execStarted) {
-                connection.unwatch();
-            }
+    private MeasuredCreation watchAndCreate(RedisSessions.Session connection, List<String> holdKeys,
+            List<Object> scriptArgs, boolean wait) {
+        Object[] keys = holdKeys.toArray();
+        connection.command(RedisCommands.WATCH, keys);
+        if (connection.command(RedisCommands.EXISTS_LONG, keys) > 0) {
+            return new MeasuredCreation(false, null, 0, "NOT_REQUESTED");
         }
+
+        connection.command(RedisCommands.MULTI);
+        connection.command(RedisCommands.EVAL_VOID, scriptArgs.toArray());
+        List<Object> committed = connection.command(RedisCommands.EXEC);
+        if (committed == null || committed.isEmpty()) {
+            return new MeasuredCreation(false, null, 0, "NOT_REQUESTED");
+        }
+        Object result = committed.getFirst();
+        if (result instanceof String failure) {
+            throw new RedisSystemException(failure, null);
+        }
+        if (!Long.valueOf(1).equals(result)) {
+            throw new IllegalStateException("Redis вернул неожиданный результат создания удержания");
+        }
+
+        return wait ? waitForReplica(connection) : new MeasuredCreation(true, null, 0, "NOT_REQUESTED");
     }
 
-    private MeasuredCreation waitForReplica(RedisClusterAsyncCommands<byte[], byte[]> commands) {
+    private MeasuredCreation waitForReplica(RedisSessions.Session connection) {
         long started = System.nanoTime();
         try {
-            Long acked = commands.waitForReplication(1, 500).get(2, TimeUnit.SECONDS);
+            long acked = connection.waitForReplicas(1, 500);
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            if (acked == null) {
-                return new MeasuredCreation(true, null, duration, "UNKNOWN");
-            }
             return new MeasuredCreation(true, acked, duration, acked >= 1 ? "ACKNOWLEDGED" : "NOT_ACKNOWLEDGED");
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException | RuntimeException exception) {
+        } catch (RuntimeException exception) {
             // EXEC already committed the hold. A failed WAIT must not trigger another attempt.
+            return new MeasuredCreation(true, null, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
+                    "UNKNOWN");
         }
-        return new MeasuredCreation(true, null, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), "UNKNOWN");
-    }
-
-    private static byte[] utf8(String value) {
-        return value.getBytes(StandardCharsets.UTF_8);
     }
 
     public Optional<SeatHold> findById(String holdId) {
