@@ -2,7 +2,9 @@ package org.seitmolabs;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -41,6 +43,7 @@ import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -188,6 +191,20 @@ class RedisRepositoriesIntegrationTest {
     }
 
     @Test
+    void expiredHoldCreatesNeitherSeatKeysNorEvent() {
+        var holds = new SeatHoldRepository(redisTemplate, jsonMapper);
+        Instant now = Instant.now();
+        SeatHold hold = new SeatHold("expired-hold", 1L, 5L, List.of(10L, 11L),
+                now.minusSeconds(120), now.minusSeconds(60));
+
+        assertThatThrownBy(() -> holds.createWithEvent(hold, event(hold)))
+                .isInstanceOf(RedisSystemException.class)
+                .hasStackTraceContaining("Hold expiration must be in the future");
+        assertThat(redisTemplate.countExistingKeys(holds.keys(hold))).isZero();
+        assertThat(new HoldOutboxRepository(redisTemplate, jsonMapper).findAfter("0-0")).isEmpty();
+    }
+
+    @Test
     void invalidOutboxKeyDoesNotCreateHoldOrOverwriteExistingData() {
         var holds = new SeatHoldRepository(redisTemplate, jsonMapper);
         SeatHold hold = hold("hold-1", List.of(10L, 11L));
@@ -223,6 +240,32 @@ class RedisRepositoriesIntegrationTest {
         assertThat(remaining).hasSize(1);
         assertThat(remaining.getFirst().getId().getValue()).isEqualTo(maxId);
         assertThat(remaining.getFirst().getValue()).containsEntry("payload", "existing-event");
+    }
+
+    @Test
+    void abortsExecWhenASeatChangesAfterTheAvailabilityCheck() {
+        var interveningTemplate = new StringRedisTemplate(connectionFactory) {
+            @Override
+            public <T> T execute(RedisCallback<T> action) {
+                return super.execute((RedisCallback<T>) connection -> {
+                    var intercepted = mock(RedisConnection.class, delegatesTo(connection));
+                    doAnswer(invocation -> {
+                        redisTemplate.opsForValue().set("seat-hold:5:11", "other-hold", Duration.ofMinutes(1));
+                        connection.multi();
+                        return null;
+                    }).when(intercepted).multi();
+                    return action.doInRedis(intercepted);
+                });
+            }
+        };
+        var holds = new SeatHoldRepository(interveningTemplate, jsonMapper);
+        SeatHold hold = hold("hold-1", List.of(10L, 11L));
+
+        assertThat(holds.createWithEvent(hold, event(hold))).isFalse();
+        assertThat(holds.findById(hold.id())).isEmpty();
+        assertThat(holds.isHeld(5L, 10L)).isFalse();
+        assertThat(redisTemplate.opsForValue().get("seat-hold:5:11")).isEqualTo("other-hold");
+        assertThat(new HoldOutboxRepository(redisTemplate, jsonMapper).findAfter("0-0")).isEmpty();
     }
 
     @Test
