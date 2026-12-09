@@ -1,6 +1,7 @@
 package org.seitmolabs.modules.notification.audit;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,7 +41,7 @@ public class NotificationAuditDelivery implements AuditDelivery<NotificationAudi
         var key = new NotificationAuditEvent.Key(event.notificationId(), event.occurredAt(), UUID.fromString(event.id()));
         var audit = new NotificationAuditEvent(key, event.eventType().name(), event.actorId(), event.userId(), event.ruleId());
         cassandra.insert(audit, InsertOptions.builder().consistencyLevel(DefaultConsistencyLevel.QUORUM).build());
-        var typeKey = new NotificationAuditEventByType.Key(event.eventType().name(), event.generation(), event.bucketId(),
+        var typeKey = new NotificationAuditEventByType.Key(event.eventType().name(), LocalDate.parse(event.bucketDay()), event.dailyBucketId(),
                 event.occurredAt(), UUID.fromString(event.id()));
         var byType = new NotificationAuditEventByType(typeKey, event.notificationId(), event.actorId(),
                 event.userId(), event.ruleId());

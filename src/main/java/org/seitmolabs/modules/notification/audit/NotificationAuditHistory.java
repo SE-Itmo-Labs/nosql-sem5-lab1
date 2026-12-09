@@ -2,6 +2,7 @@ package org.seitmolabs.modules.notification.audit;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -40,9 +41,9 @@ public class NotificationAuditHistory {
         // MongoDB identifies candidate partitions. Cassandra supplies all returned events.
         var criteria = Criteria.where("eventType").is(type.name()).and("deliveredAt").ne(null)
                 .and("occurredAt").gte(Date.from(from)).lt(Date.from(to))
-                .and("generation").ne(null).and("bucketId").ne(null);
+                .and("bucketDay").ne(null).and("dailyBucketId").ne(null);
         var buckets = mongo.aggregate(Aggregation.newAggregation(Aggregation.match(criteria),
-                        Aggregation.group("generation", "bucketId")),
+                        Aggregation.group("bucketDay", "dailyBucketId")),
                 NotificationAuditOutbox.COLLECTION_NAME, BucketGroup.class).getMappedResults();
 
         List<Event> candidates = new ArrayList<>();
@@ -50,8 +51,8 @@ public class NotificationAuditHistory {
             Bucket bucket = group.id();
             Query partition = Query.query(
                     org.springframework.data.cassandra.core.query.Criteria.where("event_type").is(type.name()),
-                    org.springframework.data.cassandra.core.query.Criteria.where("generation").is(bucket.generation()),
-                    org.springframework.data.cassandra.core.query.Criteria.where("bucket_id").is(bucket.bucketId()))
+                    org.springframework.data.cassandra.core.query.Criteria.where("day").is(LocalDate.parse(bucket.bucketDay())),
+                    org.springframework.data.cassandra.core.query.Criteria.where("bucket_id").is(bucket.dailyBucketId()))
                     .limit(limit + 1)
                     .queryOptions(QueryOptions.builder().consistencyLevel(DefaultConsistencyLevel.QUORUM).build());
             if (position != null) {
@@ -118,7 +119,7 @@ public class NotificationAuditHistory {
     }
 
     private record Position(Instant at, UUID id) {}
-    private record Bucket(long generation, long bucketId) {}
+    private record Bucket(String bucketDay, long dailyBucketId) {}
     private record BucketGroup(@Id Bucket id) {}
 
     public record Event(UUID eventId, String eventType, Instant occurredAt, Long notificationId,
