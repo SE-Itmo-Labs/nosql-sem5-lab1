@@ -48,6 +48,8 @@ public class NotificationMongoConfiguration implements BeforeConvertCallback<Not
                 }
             }
         }
+        database.getCollection(NotificationAuditOutbox.COLLECTION_NAME)
+                .createIndex(Indexes.ascending("eventType", "occurredAt"));
         var notifications = database.getCollection(Notification.COLLECTION_NAME);
         notifications.createIndex(Indexes.ascending("sourceEventId"), new IndexOptions()
                 .name("sourceEventId")

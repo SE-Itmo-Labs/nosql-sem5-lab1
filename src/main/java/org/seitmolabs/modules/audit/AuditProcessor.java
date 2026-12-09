@@ -53,13 +53,12 @@ public class AuditProcessor {
                 delivery.markDelivered(event);
             } catch (RuntimeException exception) {
                 log.warn("Failed to deliver audit event from {}: {}", delivery.getClass().getSimpleName(), exception.toString());
-                closeSession();
                 break;
             }
         }
     }
 
-    private CassandraAdminTemplate template() {
+    public synchronized CassandraAdminTemplate template() {
         if (cassandra != null) {
             return cassandra;
         }
@@ -89,7 +88,7 @@ public class AuditProcessor {
     }
 
     @PreDestroy
-    public void closeSession() {
+    public synchronized void closeSession() {
         if (session != null) {
             session.close();
             session = null;
