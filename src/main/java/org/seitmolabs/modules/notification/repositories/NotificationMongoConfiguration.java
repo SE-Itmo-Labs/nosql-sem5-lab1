@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.bson.BsonType;
 import org.bson.Document;
 import org.seitmolabs.modules.notification.domain.Notification;
+import org.seitmolabs.modules.notification.audit.NotificationAuditOutbox;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.data.mongodb.MongoDatabaseFactory;
 import org.springframework.data.mongodb.core.mapping.event.BeforeConvertCallback;
@@ -37,7 +38,7 @@ public class NotificationMongoConfiguration implements BeforeConvertCallback<Not
     public void afterPropertiesSet() {
         var database = databaseFactory.getMongoDatabase();
         // Collections must exist before they are written in a snapshot transaction.
-        for (String collection : List.of(NotificationSearchCache.VERSIONS, DELIVERIES)) {
+        for (String collection : List.of(NotificationSearchCache.VERSIONS, DELIVERIES, NotificationAuditOutbox.COLLECTION_NAME)) {
             try {
                 database.createCollection(collection);
             } catch (MongoCommandException exception) {

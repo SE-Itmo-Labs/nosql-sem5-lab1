@@ -40,6 +40,8 @@ dependencies {
 
     // MongoDB
     implementation("org.springframework.boot:spring-boot-starter-data-mongodb")
+    implementation("org.springframework.data:spring-data-cassandra")
+    implementation("org.apache.cassandra:java-driver-core:4.19.2")
 }
 
 tasks.test {

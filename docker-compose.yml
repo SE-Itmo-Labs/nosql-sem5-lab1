@@ -169,6 +169,7 @@ services:
 
   spring-app:
     build: .
+    networks: [default, cassandra]
     ports:
       - "127.0.0.1:16767:8080"
 
@@ -199,6 +200,7 @@ services:
       - APP_DATA_INITIALIZER_ENABLED=${APP_DATA_INITIALIZER_ENABLED:-false}
 
       - MONGODB_URI=${MONGODB_URI:-mongodb://mongodb:27017/somedb_mongo?replicaSet=rs0}
+      - SPRING_CASSANDRA_CONTACT_POINTS=cassandra-1:9042,cassandra-2:9042,cassandra-3:9042
 #    restart: on-failure
 
 volumes:

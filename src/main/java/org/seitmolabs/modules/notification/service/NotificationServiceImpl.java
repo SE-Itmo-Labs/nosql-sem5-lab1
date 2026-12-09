@@ -2,6 +2,7 @@ package org.seitmolabs.modules.notification.service;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -10,6 +11,8 @@ import com.mongodb.ReadPreference;
 import org.bson.Document;
 import org.seitmolabs.common.dto.CreateNotificationRequest;
 import org.seitmolabs.modules.notification.domain.Notification;
+import org.seitmolabs.modules.notification.audit.NotificationAuditOutbox;
+import org.seitmolabs.modules.notification.audit.NotificationAuditType;
 import org.seitmolabs.modules.notification.domain.NotificationAction;
 import org.seitmolabs.modules.notification.domain.NotificationStatus;
 import org.seitmolabs.modules.notification.domain.ProcessingRule;
@@ -60,6 +63,7 @@ public class NotificationServiceImpl implements NotificationService {
 
         return inTransaction(() -> {
             Notification inserted = notificationRepository.insert(notificationFactory.createSent(request, actorId));
+            recordAudit(inserted, NotificationAuditType.NOTIFICATION_CREATED, actorId, inserted.getCreatedAt(), null);
             searchCache.invalidate(inserted.getUserId());
             return inserted;
         });
@@ -185,6 +189,7 @@ public class NotificationServiceImpl implements NotificationService {
         if (updated == null) {
             return getByIdForUser(id, userId);
         }
+        recordAudit(updated, NotificationAuditType.NOTIFICATION_READ, userId, action.at(), null);
         searchCache.invalidate(userId);
         return updated;
     }
@@ -219,6 +224,7 @@ public class NotificationServiceImpl implements NotificationService {
             if (ruleUpdate.getMatchedCount() != 1) {
                 throw new ResourceNotFoundException("Правило обработки не найдено: " + ruleId);
             }
+            recordAudit(updated, NotificationAuditType.NOTIFICATION_RULE_APPLIED, actorId, action.at(), ruleId);
             searchCache.invalidate(updated.getUserId());
             return updated;
         }
@@ -240,7 +246,9 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     public void delete(Long id, String userId) {
         inTransaction(() -> {
-            notificationRepository.delete(getByIdForUser(id, userId));
+            Notification notification = getByIdForUser(id, userId);
+            notificationRepository.delete(notification);
+            recordAudit(notification, NotificationAuditType.NOTIFICATION_DELETED, userId, Instant.now(), null);
             searchCache.invalidate(userId);
             return null;
         });
@@ -262,6 +270,7 @@ public class NotificationServiceImpl implements NotificationService {
                 mongoTemplate.insert(new Document("_id", eventId), NotificationMongoConfiguration.DELIVERIES);
                 Notification notification = notificationFactory.createSystem(event, categoryId);
                 notificationRepository.insert(notification);
+                recordAudit(notification, NotificationAuditType.NOTIFICATION_CREATED, "system", notification.getCreatedAt(), null);
                 // Notifications store one rule ID, so ties use the smallest ID.
                 ProcessingRule rule = mongoTemplate.findOne(
                         Query.query(Criteria.where("eventType").is(event.getEventType().name()))
@@ -281,6 +290,12 @@ public class NotificationServiceImpl implements NotificationService {
                 throw exception;
             }
         }
+    }
+
+    private void recordAudit(Notification notification, NotificationAuditType type, String actorId, Instant at, Long ruleId) {
+        // The outbox insert participates in the notification's MongoDB transaction.
+        mongoTemplate.insert(new NotificationAuditOutbox(UUID.randomUUID().toString(), notification.getId(),
+                notification.getUserId(), type, actorId, at, ruleId, null));
     }
 
     private <T> T inTransaction(Supplier<T> operation) {

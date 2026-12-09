@@ -49,3 +49,25 @@ SELECT replication FROM system_schema.keyspaces WHERE keyspace_name = 'lab3';
 По умолчанию каждый узел получает 512 МБ Java heap и лимит 256 МБ для прямых
 буферов. Значения можно переопределить через `CASSANDRA_HEAP_SIZE` и
 `CASSANDRA_DIRECT_MEMORY_SIZE`. Общий расход контейнеров показывает `docker stats`.
+
+## История уведомлений
+
+Изменения уведомлений записываются в `notification_audit_outbox` в той же
+MongoDB-транзакции, что и уведомление. Фоновый обработчик доставляет создание,
+первое прочтение, применение правила и удаление в таблицу Cassandra
+`lab3.notification_events_by_notification`. Таблица создаётся при первой доставке.
+Её схема и ключ описаны аннотациями Spring Data Cassandra в `NotificationAuditEvent`,
+а создание таблицы и запись событий выполняет `CassandraAdminTemplate`.
+События очереди представлены типом `NotificationAuditOutbox`, а их виды —
+перечислением `NotificationAuditType`. Имя таблицы берётся из метаданных сущности.
+Общий модуль `audit` управляет подключением и повторной доставкой через интерфейс
+`AuditDelivery`. Модуль уведомлений предоставляет реализацию этого интерфейса,
+свою очередь и Cassandra-модель. Другие предметные модули могут подключить свои
+реализации с собственными схемами и очередями.
+Повтор использует исходные ID и время события. При недоступности Cassandra
+события остаются в MongoDB и обрабатываются после восстановления соединения.
+
+В Compose приложение подключается к трём узлам по внутренней сети. Для запуска
+вне Compose задаются `spring.cassandra.contact-points`,
+`spring.cassandra.local-datacenter` и `spring.cassandra.keyspace-name`.
+Запись выполняется с уровнем согласованности `QUORUM`.
