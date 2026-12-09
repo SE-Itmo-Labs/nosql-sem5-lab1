@@ -7,7 +7,6 @@ import org.seitmolabs.modules.consistency.dto.NodeInfoResponse;
 import org.seitmolabs.modules.consistency.dto.NodesResponse;
 import org.seitmolabs.modules.consistency.topology.RedisNodeClient;
 import org.seitmolabs.modules.consistency.topology.RedisNodeRegistry;
-import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -26,7 +25,7 @@ public class NodeProbeService {
 
         String value = template.opsForValue().get(key);
         Long ttlSeconds = template.getExpire(key);
-        Properties replication = info(template, "replication");
+        Properties replication = node.replicationInfo();
 
         return new NodeInfoResponse(
                 node.id().value(),
@@ -46,14 +45,5 @@ public class NodeProbeService {
 
     public String read(String nodeId, String key) {
         return registry.get(nodeId).template().opsForValue().get(key);
-    }
-
-    private Properties info(StringRedisTemplate template, String section) {
-        RedisConnection connection = template.getConnectionFactory().getConnection();
-        try {
-            return connection.info(section);
-        } finally {
-            connection.close();
-        }
     }
 }

@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminNotificationAnalyticsController {
     private final NotificationAnalyticsService analyticsService;
 
-    @Operation(summary = "Время до первого прочтения уведомления за период")
+    @Operation(summary = "Время до первого прочтения и популярные метки за период")
     @GetMapping("/read-times")
     public NotificationReadAnalytics readTimes(@Valid @ModelAttribute @ParameterObject Period period) {
         return analyticsService.readTimes(period.days() == null ? 30 : period.days());

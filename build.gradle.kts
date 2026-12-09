@@ -21,8 +21,10 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 
     // Redis
-    implementation("org.springframework.boot:spring-boot-starter-data-redis")
-    implementation("org.redisson:redisson:4.7.0")
+    implementation("org.springframework.boot:spring-boot-starter-data-redis") {
+        exclude(group = "io.lettuce", module = "lettuce-core")
+    }
+    implementation("org.redisson:redisson-spring-data-41:4.7.0")
     testImplementation("org.testcontainers:testcontainers")
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     

@@ -31,6 +31,7 @@ import org.seitmolabs.modules.auth.filters.SimpleAuthFilter;
 import org.seitmolabs.modules.booking.order.config.BookingMongoConfiguration;
 import org.seitmolabs.modules.categories.domain.Category;
 import org.seitmolabs.modules.categories.repositories.CategoryDbRepository;
+import org.seitmolabs.modules.notification.domain.ProcessingRule;
 import org.seitmolabs.modules.notification.controller.AdminNotificationController;
 import org.seitmolabs.modules.notification.controller.AdminNotificationAnalyticsController;
 import org.seitmolabs.modules.notification.controller.NotificationController;
@@ -51,7 +52,9 @@ import org.springframework.data.mongodb.MongoDatabaseFactory;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.SimpleMongoClientDatabaseFactory;
 import org.springframework.data.mongodb.repository.config.EnableMongoRepositories;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.redisson.api.RedissonClient;
+import org.redisson.spring.data.connection.RedissonConnectionFactory;
+import org.seitmolabs.RedisTestSupport;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -203,36 +206,90 @@ class NotificationMongoIntegrationTest {
     }
 
     @Test
-    void rollsBackTheNotificationWhenMongoRejectsTheRuleUpdate() throws Exception {
+    void appliesEachConfiguredRuleOnDeliveryAndCountsEachEventOnce() throws Exception {
+        String database = DATABASE + "_automatic_rules";
+        User recipient = new User();
+        recipient.setUsername("reader");
+        try (MongoClient client = MongoClients.create(mongoUri());
+             var context = openContext(client, database, recipient)) {
+            var service = context.getBean(NotificationService.class);
+            var db = client.getDatabase(database);
+            var rules = db.getCollection("processing_rules");
+            var notifications = db.getCollection("notifications");
+            var cases = List.of(
+                    new ProcessingRule(7L, "Подтверждение", OutboxEventType.ORDER_CONFIRMED,
+                            List.of("booking", "confirmed"), 0L, null),
+                    new ProcessingRule(8L, "Отмена", OutboxEventType.ORDER_CANCELLED,
+                            List.of("booking", "cancelled"), 0L, null),
+                    new ProcessingRule(9L, "Удержание", OutboxEventType.SEAT_HOLD_CREATED,
+                            List.of("booking", "seat-hold"), 0L, null));
+            for (var rule : cases) {
+                var ruleId = new Document("_id", rule.id());
+                rules.insertOne(new Document(ruleId).append("name", rule.name())
+                        .append("eventType", rule.eventType().name())
+                        .append("tagsToAdd", rule.tagsToAdd()).append("appliedCount", rule.appliedCount()));
+                var event = ruleEvent(recipient, rule.eventType());
+                var source = new Document("sourceEventId", event.getId().toString());
+
+                service.deliver(event);
+                service.deliver(event);
+
+                var notification = notifications.find(source).first();
+                assertThat(notification.getLong("processingRuleId")).isEqualTo(rule.id());
+                assertThat(notification.getList("tags", String.class)).containsExactlyElementsOf(rule.tagsToAdd());
+                assertThat(notification.getList("actionLog", Document.class)).satisfiesExactly(
+                        entry -> assertJournalEntry(entry, "CREATED", "system"),
+                        entry -> {
+                            assertJournalEntry(entry, "RULE_APPLIED", "system");
+                            assertThat(entry.getLong("processingRuleId")).isEqualTo(rule.id());
+                        });
+                assertThat(rules.find(ruleId).first().getLong("appliedCount")).isEqualTo(1L);
+
+                service.delete(notification.getLong("_id"), recipient.getUsername());
+                service.deliver(event);
+                assertThat(notifications.countDocuments(source)).isZero();
+                assertThat(rules.find(ruleId).first().getLong("appliedCount")).isEqualTo(1L);
+            }
+        }
+    }
+
+    @Test
+    void rollsBackDeliveryWhenMongoRejectsTheRuleUpdate() throws Exception {
         String database = DATABASE + "_rule_rollback";
         User recipient = new User();
         recipient.setUsername("reader");
-        UUID eventId = UUID.randomUUID();
         try (MongoClient client = MongoClients.create(mongoUri());
              var context = openContext(client, database, recipient)) {
             var db = client.getDatabase(database);
             var rules = db.getCollection("processing_rules");
             rules.insertOne(confirmationRule().append("appliedCount", 0L));
-            // The existing rule passes validation, but incrementing its counter fails inside the transaction.
+            // Reject the increment after the notification has been inserted in the transaction.
             db.runCommand(new Document("collMod", "processing_rules").append("validator",
                     new Document("appliedCount", new Document("$lte", 0))));
             var service = context.getBean(NotificationService.class);
-            service.deliver(OutboxEvent.builder().id(eventId).username(recipient.getUsername())
-                    .eventType(OutboxEventType.ORDER_CONFIRMED).title("Заказ").message("Подтверждён").build());
-            var api = MockMvcBuilders.standaloneSetup(new NotificationController(service)).build();
-            assertSearch(api, recipient, "MISS", 1);
+            var event = ruleEvent(recipient, OutboxEventType.ORDER_CONFIRMED);
             var notifications = db.getCollection("notifications");
-            var source = new Document("sourceEventId", eventId.toString());
-            var notificationBefore = notifications.find(source).first();
-            var ruleBefore = rules.find(new Document("_id", 7L)).first();
+            var source = new Document("sourceEventId", event.getId().toString());
+            var ruleId = new Document("_id", 7L);
+            var ruleBefore = rules.find(ruleId).first();
 
-            assertThatThrownBy(() -> service.applyRule(notificationBefore.getLong("_id"), 7L, "admin"))
+            assertThatThrownBy(() -> service.deliver(event))
                     .rootCause().isInstanceOfSatisfying(MongoWriteException.class,
                             error -> assertThat(error.getCode()).isEqualTo(121));
-            assertThat(notifications.find(source).first()).isEqualTo(notificationBefore);
-            assertThat(rules.find(new Document("_id", 7L)).first()).isEqualTo(ruleBefore);
-            assertSearch(api, recipient, "HIT", 1);
+            assertThat(notifications.find(source).first()).isNull();
+            assertThat(rules.find(ruleId).first()).isEqualTo(ruleBefore);
+
+            // The rolled-back delivery can be retried after the rule becomes writable.
+            db.runCommand(new Document("collMod", "processing_rules").append("validator", new Document()));
+            service.deliver(event);
+            assertThat(notifications.countDocuments(source)).isEqualTo(1);
+            assertThat(rules.find(ruleId).first().getLong("appliedCount")).isEqualTo(1L);
         }
+    }
+
+    private OutboxEvent ruleEvent(User recipient, OutboxEventType eventType) {
+        return OutboxEvent.builder().id(UUID.randomUUID()).username(recipient.getUsername())
+                .eventType(eventType).title("Бронирование").message("Обновление бронирования").build();
     }
 
     @Test
@@ -361,11 +418,14 @@ class NotificationMongoIntegrationTest {
             client.getDatabase(database).getCollection("notifications").insertMany(List.of(
                     analyticsFixture("alice", created, List.of(
                             readAction(created.plusSeconds(90)), readAction(created.plusSeconds(30)),
-                            readAction(created.minusSeconds(1)))),
+                            readAction(created.minusSeconds(1))))
+                            .append("tags", List.of("booking", "booking", "confirmed", "", "  ")),
                     analyticsFixture("bob", created.minusSeconds(86400),
-                            List.of(readAction(created.minusSeconds(86400).plusSeconds(90)))),
+                            List.of(readAction(created.minusSeconds(86400).plusSeconds(90))))
+                            .append("tags", List.of("cancelled", "booking")),
                     analyticsFixture("bob", created, List.of(new Document("type", "READ"))),
                     analyticsFixture("alice", created.minusSeconds(8 * 86400L), List.of())
+                            .append("tags", List.of("outside-period"))
             ));
             var service = new NotificationAnalyticsService(new MongoTemplate(
                     new SimpleMongoClientDatabaseFactory(client, database)));
@@ -380,7 +440,14 @@ class NotificationMongoIntegrationTest {
                     .andExpect(jsonPath("$.summary.averageMs").value(60_000.0))
                     .andExpect(jsonPath("$.byDay[0].day").value(today.toString()))
                     .andExpect(jsonPath("$.byDay[0].averageMs").value(30_000.0))
-                    .andExpect(jsonPath("$.byDay[1].averageMs").value(90_000.0));
+                    .andExpect(jsonPath("$.byDay[1].averageMs").value(90_000.0))
+                    .andExpect(jsonPath("$.topTags.length()").value(3))
+                    .andExpect(jsonPath("$.topTags[0].tag").value("booking"))
+                    .andExpect(jsonPath("$.topTags[0].count").value(2))
+                    .andExpect(jsonPath("$.topTags[1].tag").value("cancelled"))
+                    .andExpect(jsonPath("$.topTags[1].count").value(1))
+                    .andExpect(jsonPath("$.topTags[2].tag").value("confirmed"))
+                    .andExpect(jsonPath("$.topTags[2].count").value(1));
             api.perform(get(endpoint).param("days", "91").requestAttr(CURRENT_USER, admin))
                     .andExpect(status().isBadRequest());
             api.perform(get(endpoint).requestAttr(CURRENT_USER, reader)).andExpect(status().isForbidden());
@@ -432,10 +499,13 @@ class NotificationMongoIntegrationTest {
         var context = new AnnotationConfigApplicationContext();
         context.registerBean(MongoDatabaseFactory.class, () -> new SimpleMongoClientDatabaseFactory(client, database));
         context.registerBean(MongoTemplate.class, () -> new MongoTemplate(context.getBean(MongoDatabaseFactory.class)));
-        context.registerBean(LettuceConnectionFactory.class,
-                () -> new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        context.registerBean(RedissonClient.class,
+                () -> RedisTestSupport.client(REDIS.getHost(), REDIS.getMappedPort(6379)),
+                bean -> bean.setDestroyMethodName("shutdown"));
+        context.registerBean(RedissonConnectionFactory.class,
+                () -> new RedissonConnectionFactory(context.getBean(RedissonClient.class)));
         context.registerBean(StringRedisTemplate.class,
-                () -> new StringRedisTemplate(context.getBean(LettuceConnectionFactory.class)));
+                () -> new StringRedisTemplate(context.getBean(RedissonConnectionFactory.class)));
         context.registerBean(JsonMapper.class, () -> JsonMapper.builder().findAndAddModules().build());
         context.registerBean(UserRepository.class, () -> users);
         context.registerBean(CategoryDbRepository.class, () -> categories);

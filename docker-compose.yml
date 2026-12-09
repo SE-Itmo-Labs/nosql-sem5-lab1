@@ -2,7 +2,6 @@ services:
 
   redis-db:
     image: redis:8.10.1-alpine
-    container_name: redis_container
 
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
@@ -21,7 +20,6 @@ services:
 
   redis-replica-1:
     image: redis:8.10.1-alpine
-    container_name: redis_replica1_container
 
     ports:
       - "127.0.0.1:6380:6379"
@@ -40,7 +38,6 @@ services:
 
   redis-replica-2:
     image: redis:8.10.1-alpine
-    container_name: redis_replica2_container
 
     ports:
       - "127.0.0.1:6381:6379"
@@ -102,7 +99,6 @@ services:
 
   spring-app:
     build: .
-    container_name: spring_app_container
     ports:
       - "127.0.0.1:16767:8080"
 
@@ -119,8 +115,6 @@ services:
       mongodb-init:
         condition: service_completed_successfully
     environment:
-      - SPRING_DATA_REDIS_HOST=redis-db
-      - SPRING_DATA_REDIS_PORT=6379
 
       - REDIS_REPLICA1_HOST=redis-replica-1
       - REDIS_REPLICA1_PORT=6379

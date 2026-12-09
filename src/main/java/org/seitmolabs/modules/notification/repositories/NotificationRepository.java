@@ -109,7 +109,7 @@ public class NotificationRepository {
         }
 
         try {
-            Notification notification = jsonMapper.readValue(jsonNotif, Notification.class);
+            Notification notification = jsonMapper.readValue(json, Notification.class);
             // Legacy Redis JSON stores createdAt as its only timestamp.
             notification.setUpdatedAt(notification.getCreatedAt());
             return Optional.of(notification);

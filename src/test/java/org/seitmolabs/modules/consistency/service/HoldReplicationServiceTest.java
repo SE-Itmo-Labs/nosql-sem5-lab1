@@ -9,8 +9,8 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 
-import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.Test;
+import org.seitmolabs.common.exceptions.ResourceNotFoundException;
 import org.seitmolabs.modules.booking.hold.service.SeatHoldService;
 import org.seitmolabs.modules.consistency.topology.RedisNodeClient;
 import org.seitmolabs.modules.consistency.topology.RedisNodeId;
@@ -57,9 +57,9 @@ class HoldReplicationServiceTest {
 
     @Test
     void doesNotProbeReplicasForAnotherUsersHold() {
-        when(holds.requireOwned("abc", user)).thenThrow(new EntityNotFoundException());
+        when(holds.requireOwned("abc", user)).thenThrow(new ResourceNotFoundException("Удержание не найдено: abc"));
 
-        assertThatThrownBy(() -> service.inspect("abc", user)).isInstanceOf(EntityNotFoundException.class);
+        assertThatThrownBy(() -> service.inspect("abc", user)).isInstanceOf(ResourceNotFoundException.class);
         verify(registry, never()).replicas();
     }
 

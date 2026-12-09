@@ -54,7 +54,7 @@ onBeforeUnmount(() => { latestRequest++ })
     <PageHeader
       eyebrow=""
       title="Аналитика уведомлений"
-      description="Время от создания уведомления до первого прочтения. Период определяется по дате создания в UTC."
+      description="Период определяется по дате создания уведомлений в UTC."
     >
       <template #actions>
         <label class="field period">
@@ -87,6 +87,24 @@ onBeforeUnmount(() => { latestRequest++ })
         </div>
       </dl>
 
+      <section class="card report" aria-labelledby="popular-tags">
+        <h3 id="popular-tags" class="card-title">Популярные метки</h3>
+        <p v-if="!result.topTags?.length" class="card-text">За этот период уведомлений с метками нет.</p>
+        <div v-else class="table-scroll">
+          <table>
+            <thead>
+              <tr><th scope="col">Метка</th><th scope="col">Количество уведомлений</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in result.topTags" :key="entry.tag">
+                <th scope="row">{{ entry.tag }}</th>
+                <td>{{ numbers.format(entry.count) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="card report" aria-labelledby="daily-report">
         <h3 id="daily-report" class="card-title">По дням создания</h3>
         <p v-if="result.summary.readCount === 0" class="card-text">За этот период в журнале нет времени прочтения.</p>
@@ -116,6 +134,7 @@ onBeforeUnmount(() => { latestRequest++ })
 <style scoped>
 .period { min-width: 180px; }
 .metrics { margin: 0 0 18px; }
+.report + .report { margin-top: 18px; }
 .metrics dt { color: var(--color-text-secondary); font-size: 14px; }
 .metrics dd { margin: 8px 0 0; font-size: clamp(22px, 3vw, 32px); font-weight: 750; }
 .table-scroll { overflow-x: auto; }

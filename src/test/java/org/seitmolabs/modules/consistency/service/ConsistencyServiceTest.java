@@ -18,6 +18,7 @@ import org.seitmolabs.modules.catalog.screening.repository.ScreeningRepository;
 import org.seitmolabs.modules.consistency.dto.ExperimentRequest;
 import org.seitmolabs.modules.consistency.dto.ExperimentResponse;
 import org.seitmolabs.modules.consistency.topology.RedisNodeClient;
+import org.seitmolabs.modules.consistency.topology.RedisSessions;
 import org.seitmolabs.modules.consistency.topology.RedisNodeId;
 import org.seitmolabs.modules.consistency.topology.RedisNodeRegistry;
 import org.seitmolabs.modules.consistency.topology.ReplicaSelectionStrategy;
@@ -57,7 +58,7 @@ class ConsistencyServiceTest {
         when(replica.id()).thenReturn(new RedisNodeId("replica-1"));
         when(probe.read("replica-1", "laboratory:screening:11")).thenReturn(projection);
         ConsistencyService service = new ConsistencyService(registry, probe,
-                selection, mock(ReplicationTopologyService.class), screenings);
+                selection, mock(ReplicationTopologyService.class), screenings, mock(RedisSessions.class));
         ExperimentResponse response = service.runExperiment(
                 new ExperimentRequest(11L, "PRIMARY", "EVENTUAL", 500));
 

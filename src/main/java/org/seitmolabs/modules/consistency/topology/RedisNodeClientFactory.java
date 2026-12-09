@@ -1,63 +1,46 @@
 package org.seitmolabs.modules.consistency.topology;
 
-import io.lettuce.core.ClientOptions;
-import io.lettuce.core.SocketOptions;
+import java.time.Duration;
+
+import org.redisson.Redisson;
+import org.redisson.api.RedissonClient;
+import org.redisson.client.codec.StringCodec;
+import org.redisson.config.Config;
+import org.redisson.spring.data.connection.RedissonConnectionFactory;
+import org.seitmolabs.modules.consistency.topology.builders.RedisNodeAddressBuilder;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
-
-import java.time.Duration;
 
 @Component
 public class RedisNodeClientFactory {
 
-    private final LettuceClientConfiguration clientConfiguration;
+    private final int connectTimeoutMs;
+    private final int commandTimeoutMs;
 
-    // Задаем настройки ожидания для всех узлов, чтобы система была +- детерминированной
     public RedisNodeClientFactory(
             @Value("${spring.data.redis.connect-timeout}") Duration connectTimeout,
             @Value("${spring.data.redis.timeout}") Duration commandTimeout
     ) {
-
-        SocketOptions socketOptions = SocketOptions.builder()
-                .connectTimeout(connectTimeout)
-                .build();
-
-        ClientOptions clientOptions = ClientOptions.builder()
-                .socketOptions(socketOptions)
-                .build();
-
-        clientConfiguration = LettuceClientConfiguration.builder()
-                .commandTimeout(commandTimeout)
-                .clientOptions(clientOptions)
-                .build();
+        connectTimeoutMs = Math.toIntExact(connectTimeout.toMillis());
+        commandTimeoutMs = Math.toIntExact(commandTimeout.toMillis());
     }
 
-    public RedisNodeClient create(RedisTopologyProperties.Node definition) {
+    public RedissonClient createClient(RedisTopologyProperties.Node node) {
+        Config config = new Config();
+        config.setCodec(StringCodec.INSTANCE);
+        config.setLazyInitialization(true);
+        config.useSingleServer()
+                .setAddress(RedisNodeAddressBuilder.build(node))
+                .setConnectTimeout(connectTimeoutMs)
+                .setTimeout(commandTimeoutMs)
+                .setRetryAttempts(0)
+                .setConnectionMinimumIdleSize(1);
+        return Redisson.create(config);
+    }
 
-        RedisStandaloneConfiguration configuration = new RedisStandaloneConfiguration(
-                definition.getHost(),
-                definition.getPort()
-        );
-
-        LettuceConnectionFactory connectionFactory = new LettuceConnectionFactory(configuration, clientConfiguration);
-
-        connectionFactory.afterPropertiesSet();
-
-
-        StringRedisTemplate template = new StringRedisTemplate(connectionFactory);
-        template.afterPropertiesSet();
-
-        return new RedisNodeClient(
-                new RedisNodeId(definition.getId()),
-                definition.getRole(),
-                definition.getHost(),
-                definition.getPort(),
-                connectionFactory,
-                template
-        );
+    public RedisNodeClient createReplica(RedisTopologyProperties.Node node) {
+        RedissonClient client = createClient(node);
+        return RedisNodeClient.of(node, client, new StringRedisTemplate(new RedissonConnectionFactory(client)));
     }
 }

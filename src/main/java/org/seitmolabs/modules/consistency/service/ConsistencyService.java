@@ -1,9 +1,9 @@
 package org.seitmolabs.modules.consistency.service;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Objects;
-import java.util.concurrent.ExecutionException;
 
+import org.redisson.client.protocol.RedisCommands;
+import org.seitmolabs.modules.consistency.topology.RedisSessions;
 import org.seitmolabs.modules.catalog.screening.domain.Screening;
 import org.seitmolabs.modules.catalog.screening.repository.ScreeningRepository;
 import org.seitmolabs.modules.consistency.dto.ExperimentRequest;
@@ -14,11 +14,9 @@ import org.seitmolabs.modules.consistency.enums.ExperimentReadTarget;
 import org.seitmolabs.modules.consistency.topology.RedisNodeClient;
 import org.seitmolabs.modules.consistency.topology.RedisNodeRegistry;
 import org.seitmolabs.modules.consistency.topology.ReplicaSelectionStrategy;
-import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import org.seitmolabs.common.exceptions.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 
@@ -32,6 +30,7 @@ public class ConsistencyService {
     private final ReplicaSelectionStrategy replicaSelectionStrategy;
     private final ReplicationTopologyService topologyService;
     private final ScreeningRepository screeningRepository;
+    private final RedisSessions sessions;
 
     public ReplicaActionResponse detachReplica(String nodeId) {
         return topologyService.detach(nodeId);
@@ -92,32 +91,18 @@ public class ConsistencyService {
     }
 
     private WaitResult writeAndWait(String key, String value, int replicas, long timeoutMs) {
-        return primaryTemplate().execute((RedisConnection connection) -> {
-            @SuppressWarnings("unchecked")
-            RedisClusterAsyncCommands<byte[], byte[]> commands =
-                    (RedisClusterAsyncCommands<byte[], byte[]>) connection.getNativeConnection();
-            try {
-                long writeStartedAt = System.nanoTime();
-                commands.set(bytes(key), bytes(value)).get();
-                long writeDurationMs = elapsedMs(writeStartedAt);
-                long waitStartedAt = System.nanoTime();
-                Long replicasAcked = commands.waitForReplication(replicas, timeoutMs).get();
-                return new WaitResult(replicasAcked, writeDurationMs, elapsedMs(waitStartedAt));
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Ожидание реплик было прервано", exception);
-            } catch (ExecutionException exception) {
-                throw new IllegalStateException("Не удалось дождаться реплик", exception.getCause());
-            }
+        return sessions.execute(connection -> {
+            long writeStartedAt = System.nanoTime();
+            connection.command(RedisCommands.SET, key, value);
+            long writeDurationMs = elapsedMs(writeStartedAt);
+            long waitStartedAt = System.nanoTime();
+            long replicasAcked = connection.waitForReplicas(replicas, timeoutMs);
+            return new WaitResult(replicasAcked, writeDurationMs, elapsedMs(waitStartedAt));
         });
     }
 
     private StringRedisTemplate primaryTemplate() {
         return nodeRegistry.primary().template();
-    }
-
-    private byte[] bytes(String value) {
-        return value.getBytes(StandardCharsets.UTF_8);
     }
 
     private long elapsedMs(long startedAt) {
