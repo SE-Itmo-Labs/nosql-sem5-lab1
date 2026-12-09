@@ -27,13 +27,24 @@ public class NotificationAuditDelivery implements AuditDelivery<NotificationAudi
     public void prepare(CassandraAdminTemplate cassandra, CassandraConverter converter) {
         var table = converter.getMappingContext().getRequiredPersistentEntity(NotificationAuditEvent.class).getTableName();
         cassandra.createTable(true, table, NotificationAuditEvent.class, Map.of());
+        var typeTable = converter.getMappingContext().getRequiredPersistentEntity(NotificationAuditEventByType.class).getTableName();
+        cassandra.createTable(true, typeTable, NotificationAuditEventByType.class, Map.of());
     }
 
     @Override
     public void deliver(NotificationAuditOutbox event, CassandraAdminTemplate cassandra) {
+        event = outbox.assignBucket(event);
+        if (event == null) {
+            throw new IllegalStateException("Audit outbox event was removed");
+        }
         var key = new NotificationAuditEvent.Key(event.notificationId(), event.occurredAt(), UUID.fromString(event.id()));
         var audit = new NotificationAuditEvent(key, event.eventType().name(), event.actorId(), event.userId(), event.ruleId());
         cassandra.insert(audit, InsertOptions.builder().consistencyLevel(DefaultConsistencyLevel.QUORUM).build());
+        var typeKey = new NotificationAuditEventByType.Key(event.eventType().name(), event.generation(), event.bucketId(),
+                event.occurredAt(), UUID.fromString(event.id()));
+        var byType = new NotificationAuditEventByType(typeKey, event.notificationId(), event.actorId(),
+                event.userId(), event.ruleId());
+        cassandra.insert(byType, InsertOptions.builder().consistencyLevel(DefaultConsistencyLevel.QUORUM).build());
     }
 
     @Override

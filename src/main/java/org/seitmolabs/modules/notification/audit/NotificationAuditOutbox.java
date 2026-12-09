@@ -14,7 +14,9 @@ public record NotificationAuditOutbox(
         String actorId,
         Instant occurredAt,
         Long ruleId,
-        Instant deliveredAt) {
+        Instant deliveredAt,
+        Long bucketId,
+        Long generation) {
 
     public static final String COLLECTION_NAME = "notification_audit_outbox";
 }
