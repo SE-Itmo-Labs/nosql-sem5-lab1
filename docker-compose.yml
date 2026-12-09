@@ -1,3 +1,21 @@
+x-cassandra-node: &cassandra-node
+  image: cassandra:5.0.9
+  environment:
+    CASSANDRA_CLUSTER_NAME: nosql-lab3
+    CASSANDRA_SEEDS: cassandra-1
+    CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+    CASSANDRA_DC: datacenter1
+    MAX_HEAP_SIZE: ${CASSANDRA_HEAP_SIZE:-512M}
+    MAX_DIRECT_MEMORY_SIZE: ${CASSANDRA_DIRECT_MEMORY_SIZE:-256M}
+  networks: [cassandra]
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "cqlsh", "--connect-timeout=3", "-e", "SELECT release_version FROM system.local"]
+    interval: 10s
+    timeout: 5s
+    retries: 18
+    start_period: 60s
+
 services:
 
   redis-db:
@@ -97,6 +115,58 @@ services:
       mongodb-init:
         condition: service_completed_successfully
 
+  cassandra-1:
+    <<: *cassandra-node
+    volumes:
+      - cassandra_1_data:/var/lib/cassandra
+
+  cassandra-2:
+    <<: *cassandra-node
+    volumes:
+      - cassandra_2_data:/var/lib/cassandra
+    depends_on:
+      cassandra-1:
+        condition: service_healthy
+
+  cassandra-3:
+    <<: *cassandra-node
+    volumes:
+      - cassandra_3_data:/var/lib/cassandra
+    # Start one joining node at a time during initial bootstrap.
+    depends_on:
+      cassandra-2:
+        condition: service_healthy
+
+  cassandra-init:
+    image: cassandra:5.0.9
+    networks: [cassandra]
+    depends_on:
+      cassandra-1:
+        condition: service_healthy
+      cassandra-2:
+        condition: service_healthy
+      cassandra-3:
+        condition: service_healthy
+    entrypoint: ["cqlsh", "--connect-timeout=5", "--request-timeout=30", "cassandra-1", "9042", "-e"]
+    command:
+      - >-
+        CREATE KEYSPACE IF NOT EXISTS lab3
+        WITH replication = {'class': 'NetworkTopologyStrategy', 'datacenter1': 3};
+
+  cassidy:
+    build:
+      # Build the upstream Dockerfile for the host architecture, including ARM64.
+      context: https://github.com/ashikkabeer/cassidy-cassandra-gui.git#8382f8c3ddf8af641405eeec91afcaec0567df90
+    profiles: [tools]
+    networks: [cassandra]
+    ports:
+      - "127.0.0.1:${CASSIDY_PORT:-8082}:8080"
+    volumes:
+      - cassidy_data:/data
+    depends_on:
+      cassandra-init:
+        condition: service_completed_successfully
+
   spring-app:
     build: .
     ports:
@@ -133,3 +203,10 @@ services:
 
 volumes:
   mongo_data:
+  cassandra_1_data:
+  cassandra_2_data:
+  cassandra_3_data:
+  cassidy_data:
+
+networks:
+  cassandra:

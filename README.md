@@ -44,6 +44,32 @@ docker compose --env-file credentials.env up -d --build
 docker compose --env-file credentials.env exec mongodb mongosh somedb_mongo
 ```
 
+## Cassandra и Cassidy
+
+Compose поднимает три узла Cassandra и создаёт `lab3` с RF=3 в `datacenter1`.
+
+1. Запусти Cassidy и Cassandra.
+
+   ```bash
+   docker compose --env-file credentials.env up -d --build cassidy
+   ```
+
+2. Открой [Cassidy](http://localhost:8082). При первом входе перейди на
+   [страницу настройки](http://localhost:8082/first-run), возьми одноразовый токен
+   из журнала и создай администратора Cassidy.
+
+   ```bash
+   docker compose --env-file credentials.env logs cassidy
+   ```
+
+3. В **Connections → New connection** добавь `cassandra-1`, `cassandra-2` и
+   `cassandra-3` в **Contact points**. Укажи порт `9042`, дата-центр `datacenter1`
+   и keyspace `lab3`. Авторизацию Cassandra и TLS оставь выключенными.
+   Нажми **Test connection**, сохрани профиль и открой `lab3` в дереве схемы.
+
+Профиль подключения сохраняется между перезапусками.
+[Проверка кластера Cassandra](docs/CASSANDRA.md)
+
 ## Composs
 
 ```bash

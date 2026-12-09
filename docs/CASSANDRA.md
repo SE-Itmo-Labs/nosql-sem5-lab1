@@ -1,0 +1,51 @@
+# Cassandra и Cassidy для лабораторной № 3
+
+Compose запускает три узла Cassandra 5.0.9 с отдельными томами. После
+готовности узлов `cassandra-init` создаёт keyspace `lab3` с
+`NetworkTopologyStrategy` и RF=3 для `datacenter1`. Повторный запуск сохраняет
+существующий keyspace. CQL-порты доступны внутри сети Compose.
+
+## Запуск и проверка
+
+Эти команды запускают Cassandra с веб-клиентом и показывают состояние узлов.
+
+```bash
+docker compose --env-file credentials.env up -d --build cassidy
+docker compose --env-file credentials.env exec cassandra-1 nodetool status lab3
+```
+
+Ожидаются три узла со статусом `UN` в `datacenter1`. Cassidy собирается из
+закреплённой ревизии для архитектуры Docker-хоста, включая ARM64. Веб-клиент
+входит в профиль `tools`. Адрес по умолчанию — `http://localhost:8082`.
+Переменная `CASSIDY_PORT` задаёт другой порт на хосте.
+
+При первом запуске одноразовый токен появится в журнале Cassidy.
+
+```bash
+docker compose --env-file credentials.env logs cassidy
+```
+
+Открой `http://localhost:8082/first-run`, введи токен и создай администратора
+Cassidy. В **Connections → New connection** сохрани профиль со следующими
+параметрами.
+
+| Поле | Значение |
+| --- | --- |
+| Имя | `Lab 3` |
+| Contact points | `cassandra-1`, `cassandra-2`, `cassandra-3` |
+| Port | `9042` |
+| Local datacenter | `datacenter1` |
+| Default keyspace | `lab3` |
+| Cassandra auth и TLS | Выключены |
+
+Нажми **Test connection**, сохрани профиль и открой `lab3` в дереве схемы.
+Настройки подключений и учётная запись Cassidy сохраняются в томе
+`cassidy_data`. Этот запрос показывает настройки репликации `lab3`.
+
+```sql
+SELECT replication FROM system_schema.keyspaces WHERE keyspace_name = 'lab3';
+```
+
+По умолчанию каждый узел получает 512 МБ Java heap и лимит 256 МБ для прямых
+буферов. Значения можно переопределить через `CASSANDRA_HEAP_SIZE` и
+`CASSANDRA_DIRECT_MEMORY_SIZE`. Общий расход контейнеров показывает `docker stats`.
