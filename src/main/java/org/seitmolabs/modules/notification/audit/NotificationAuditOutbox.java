@@ -18,7 +18,8 @@ public record NotificationAuditOutbox(
         Long bucketId,
         Long generation,
         String bucketDay,
-        Long dailyBucketId) {
+        Long dailyBucketId,
+        Long actorBucketId) {
 
     public static final String COLLECTION_NAME = "notification_audit_outbox";
 }

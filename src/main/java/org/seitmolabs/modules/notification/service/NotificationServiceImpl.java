@@ -295,7 +295,7 @@ public class NotificationServiceImpl implements NotificationService {
     private void recordAudit(Notification notification, NotificationAuditType type, String actorId, Instant at, Long ruleId) {
         // The outbox insert participates in the notification's MongoDB transaction.
         mongoTemplate.insert(new NotificationAuditOutbox(UUID.randomUUID().toString(), notification.getId(),
-                notification.getUserId(), type, actorId, at, ruleId, null, null, null, null, null));
+                notification.getUserId(), type, actorId, at, ruleId, null, null, null, null, null, null));
     }
 
     private <T> T inTransaction(Supplier<T> operation) {

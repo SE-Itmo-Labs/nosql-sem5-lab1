@@ -30,6 +30,8 @@ public class NotificationAuditDelivery implements AuditDelivery<NotificationAudi
         cassandra.createTable(true, table, NotificationAuditEvent.class, Map.of());
         var typeTable = converter.getMappingContext().getRequiredPersistentEntity(NotificationAuditEventByType.class).getTableName();
         cassandra.createTable(true, typeTable, NotificationAuditEventByType.class, Map.of());
+        var actorTable = converter.getMappingContext().getRequiredPersistentEntity(NotificationAuditEventByActor.class).getTableName();
+        cassandra.createTable(true, actorTable, NotificationAuditEventByActor.class, Map.of());
     }
 
     @Override
@@ -46,6 +48,11 @@ public class NotificationAuditDelivery implements AuditDelivery<NotificationAudi
         var byType = new NotificationAuditEventByType(typeKey, event.notificationId(), event.actorId(),
                 event.userId(), event.ruleId());
         cassandra.insert(byType, InsertOptions.builder().consistencyLevel(DefaultConsistencyLevel.QUORUM).build());
+        var actorKey = new NotificationAuditEventByActor.Key(event.actorId(), LocalDate.parse(event.bucketDay()),
+                event.actorBucketId(), event.occurredAt(), UUID.fromString(event.id()));
+        var byActor = new NotificationAuditEventByActor(actorKey, event.notificationId(), event.eventType().name(),
+                event.userId(), event.ruleId());
+        cassandra.insert(byActor, InsertOptions.builder().consistencyLevel(DefaultConsistencyLevel.QUORUM).build());
     }
 
     @Override

@@ -39,7 +39,7 @@ public class NotificationMongoConfiguration implements BeforeConvertCallback<Not
         var database = databaseFactory.getMongoDatabase();
         // Collections must exist before they are written in a snapshot transaction.
         for (String collection : List.of(NotificationSearchCache.VERSIONS, DELIVERIES,
-                NotificationAuditOutbox.COLLECTION_NAME, "notification_audit_bucket_sequences", "notification_audit_daily_sequences")) {
+                NotificationAuditOutbox.COLLECTION_NAME, "notification_audit_bucket_sequences", "notification_audit_daily_sequences", "notification_audit_actor_sequences")) {
             try {
                 database.createCollection(collection);
             } catch (MongoCommandException exception) {
@@ -50,6 +50,8 @@ public class NotificationMongoConfiguration implements BeforeConvertCallback<Not
         }
         database.getCollection(NotificationAuditOutbox.COLLECTION_NAME)
                 .createIndex(Indexes.ascending("eventType", "occurredAt"));
+        database.getCollection(NotificationAuditOutbox.COLLECTION_NAME)
+                .createIndex(Indexes.ascending("actorId", "occurredAt"));
         var notifications = database.getCollection(Notification.COLLECTION_NAME);
         notifications.createIndex(Indexes.ascending("sourceEventId"), new IndexOptions()
                 .name("sourceEventId")
