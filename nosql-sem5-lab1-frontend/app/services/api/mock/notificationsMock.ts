@@ -11,6 +11,15 @@ export const createMockNotificationsApi = (
   store: MockDatabaseStore,
   getCurrentUsername: () => string | null,
 ): ApiClient['notifications'] => ({
+  async getHistory() {
+    throw createApiClientError(501, 'Not Implemented', 'История доступна при подключении к серверу',
+      API_ENDPOINTS.adminNotifications.history)
+  },
+  async findHistoryByRecipient() {
+    throw createApiClientError(501, 'Not Implemented', 'История доступна при подключении к серверу',
+      API_ENDPOINTS.adminNotifications.historyNotifications)
+  },
+
   async getReadAnalytics(days) {
     await waitForMockResponse()
     const user = store.value.users.find(user => user.username === getCurrentUsername())

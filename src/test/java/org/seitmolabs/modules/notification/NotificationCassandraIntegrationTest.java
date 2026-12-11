@@ -32,6 +32,7 @@ import org.seitmolabs.modules.auth.filters.SimpleAuthFilter;
 import org.seitmolabs.modules.categories.domain.Category;
 import org.seitmolabs.modules.categories.repositories.CategoryDbRepository;
 import org.seitmolabs.modules.notification.controller.AdminNotificationController;
+import org.seitmolabs.modules.notification.controller.NotificationAuditController;
 import org.seitmolabs.modules.notification.controller.NotificationController;
 import org.seitmolabs.modules.notification.domain.ProcessingRule;
 import org.seitmolabs.modules.notification.outbox.domain.OutboxEvent;
@@ -121,10 +122,47 @@ class NotificationCassandraIntegrationTest {
             api.perform(as(RECIPIENT, get(NOTIFICATIONS + "/{id}", id)))
                     .andExpect(status().isNotFound());
 
-            assertHistory(app, id,
+            var history = assertHistory(app, id,
                     new ExpectedEvent("NOTIFICATION_CREATED", ADMIN, null),
                     new ExpectedEvent("NOTIFICATION_READ", RECIPIENT, null),
                     new ExpectedEvent("NOTIFICATION_DELETED", RECIPIENT, null));
+
+            String historyApi = "/api/v1/audit/events/by-notification";
+            String notificationId = Long.toString(id);
+            api.perform(as(RECIPIENT, get(historyApi).param("notificationId", notificationId)))
+                    .andExpect(status().isForbidden());
+            var firstPage = api.perform(as(ADMIN, get(historyApi)
+                            .param("notificationId", notificationId).param("limit", "2")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events.length()").value(2))
+                    .andExpect(jsonPath("$.events[0].eventId").value(history.get(0).getString("event_id")))
+                    .andExpect(jsonPath("$.events[1].eventId").value(history.get(1).getString("event_id")))
+                    .andReturn();
+            String cursor = Document.parse(firstPage.getResponse().getContentAsString()).getString("nextCursor");
+            assertThat(cursor).isNotBlank();
+            api.perform(as(ADMIN, get(historyApi)
+                            .param("notificationId", notificationId).param("limit", "2").param("cursor", cursor)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events.length()").value(1))
+                    .andExpect(jsonPath("$.events[0].eventId").value(history.get(2).getString("event_id")));
+            api.perform(as(ADMIN, get(historyApi)
+                            .param("notificationId", Long.toString(id + 1)).param("cursor", cursor)))
+                    .andExpect(status().isBadRequest());
+            api.perform(as(ADMIN, get(historyApi).param("notificationId", "bad")))
+                    .andExpect(status().isBadRequest());
+
+            var recipientApi = "/api/v1/audit/events/notifications";
+            api.perform(as(RECIPIENT, get(recipientApi).param("username", RECIPIENT)))
+                    .andExpect(status().isForbidden());
+            api.perform(as(ADMIN, get(recipientApi).param("username", RECIPIENT)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.notifications[?(@.notificationId == '%s')].title", notificationId)
+                            .value("Booking"))
+                    .andExpect(jsonPath("$.notifications[?(@.notificationId == '%s')].lastEventType", notificationId)
+                            .value("NOTIFICATION_DELETED"));
+            api.perform(as(ADMIN, get(recipientApi).param("username", OTHER_USER)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.notifications.length()").value(0));
         }
     }
 
@@ -263,7 +301,8 @@ class NotificationCassandraIntegrationTest {
 
     private MockMvc api(ConfigurableApplicationContext app) {
         return MockMvcBuilders.standaloneSetup(
-                        app.getBean(NotificationController.class), app.getBean(AdminNotificationController.class))
+                        app.getBean(NotificationController.class), app.getBean(AdminNotificationController.class),
+                        app.getBean(NotificationAuditController.class))
                 .setControllerAdvice(app.getBean(GlobalExceptionHandler.class))
                 .addInterceptors(app.getBean(RoleAuthorizationInterceptor.class))
                 .addFilters(app.getBean(SimpleAuthFilter.class))

@@ -52,6 +52,9 @@ public class NotificationMongoConfiguration implements BeforeConvertCallback<Not
                 .createIndex(Indexes.ascending("eventType", "occurredAt"));
         database.getCollection(NotificationAuditOutbox.COLLECTION_NAME)
                 .createIndex(Indexes.ascending("actorId", "occurredAt"));
+        database.getCollection(NotificationAuditOutbox.COLLECTION_NAME)
+                .createIndex(Indexes.compoundIndex(Indexes.ascending("userId"),
+                        Indexes.descending("notificationId", "occurredAt", "_id")));
         var notifications = database.getCollection(Notification.COLLECTION_NAME);
         notifications.createIndex(Indexes.ascending("sourceEventId"), new IndexOptions()
                 .name("sourceEventId")

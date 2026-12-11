@@ -10,6 +10,7 @@ public record NotificationAuditOutbox(
         @Id String id,
         Long notificationId,
         String userId,
+        String title,
         NotificationAuditType eventType,
         String actorId,
         Instant occurredAt,
