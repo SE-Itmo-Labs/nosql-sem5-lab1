@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.bson.BsonType;
 import org.bson.Document;
 import org.seitmolabs.modules.notification.domain.Notification;
+import org.seitmolabs.modules.notification.audit.NotificationAuditOutbox;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.data.mongodb.MongoDatabaseFactory;
 import org.springframework.data.mongodb.core.mapping.event.BeforeConvertCallback;
@@ -37,7 +38,8 @@ public class NotificationMongoConfiguration implements BeforeConvertCallback<Not
     public void afterPropertiesSet() {
         var database = databaseFactory.getMongoDatabase();
         // Collections must exist before they are written in a snapshot transaction.
-        for (String collection : List.of(NotificationSearchCache.VERSIONS, DELIVERIES)) {
+        for (String collection : List.of(NotificationSearchCache.VERSIONS, DELIVERIES,
+                NotificationAuditOutbox.COLLECTION_NAME, "notification_audit_bucket_sequences", "notification_audit_daily_sequences", "notification_audit_actor_sequences")) {
             try {
                 database.createCollection(collection);
             } catch (MongoCommandException exception) {
@@ -46,6 +48,13 @@ public class NotificationMongoConfiguration implements BeforeConvertCallback<Not
                 }
             }
         }
+        database.getCollection(NotificationAuditOutbox.COLLECTION_NAME)
+                .createIndex(Indexes.ascending("eventType", "occurredAt"));
+        database.getCollection(NotificationAuditOutbox.COLLECTION_NAME)
+                .createIndex(Indexes.ascending("actorId", "occurredAt"));
+        database.getCollection(NotificationAuditOutbox.COLLECTION_NAME)
+                .createIndex(Indexes.compoundIndex(Indexes.ascending("userId"),
+                        Indexes.descending("notificationId", "occurredAt", "_id")));
         var notifications = database.getCollection(Notification.COLLECTION_NAME);
         notifications.createIndex(Indexes.ascending("sourceEventId"), new IndexOptions()
                 .name("sourceEventId")

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PageHeader from '~/components/ui/PageHeader.vue'
 import StatePanel from '~/components/ui/StatePanel.vue'
-import type { NotificationReadAnalytics } from '~/types/api'
+import type { NotificationHistoryPage, NotificationReadAnalytics, RecipientNotificationsPage } from '~/types/api'
 
 definePageMeta({ layout: 'dashboard', middleware: ['auth', 'admin'], title: 'Аналитика уведомлений' })
 
@@ -13,6 +13,21 @@ const loading = ref(true)
 const error = ref('')
 let latestRequest = 0
 
+const username = ref('')
+const searchedUsername = ref('')
+const recipientNotifications = ref<RecipientNotificationsPage | null>(null)
+const selectedId = ref('')
+const history = ref<NotificationHistoryPage | null>(null)
+const historyPanel = ref<HTMLElement | null>(null)
+const historyLoading = ref(false)
+const historyError = ref('')
+const eventNames: Record<string, string> = {
+  NOTIFICATION_CREATED: 'Создано',
+  NOTIFICATION_READ: 'Прочитано',
+  NOTIFICATION_RULE_APPLIED: 'Применено правило',
+  NOTIFICATION_DELETED: 'Удалено',
+}
+const historyDateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'medium' })
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 const numbers = new Intl.NumberFormat('ru-RU')
 const longestAverage = computed(() => Math.max(1, ...result.value?.byDay.map(day => day.averageMs ?? 0) ?? []))
@@ -41,6 +56,58 @@ async function load() {
   }
   finally {
     if (request === latestRequest) loading.value = false
+  }
+}
+
+function searchRecipient() {
+  searchedUsername.value = username.value
+  selectedId.value = ''
+  recipientNotifications.value = null
+  history.value = null
+  return loadRecipientNotifications()
+}
+
+async function loadRecipientNotifications(before?: string) {
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const page = await api.notifications.findHistoryByRecipient(searchedUsername.value, before)
+    recipientNotifications.value = {
+      notifications: [...(recipientNotifications.value?.notifications ?? []), ...page.notifications],
+      nextBefore: page.nextBefore,
+    }
+  }
+  catch (cause) {
+    historyError.value = cause instanceof Error ? cause.message : 'Не удалось найти уведомления клиента'
+  }
+  finally {
+    historyLoading.value = false
+  }
+}
+
+async function openHistory(id: string) {
+  selectedId.value = id
+  history.value = null
+  await loadHistory()
+  await nextTick()
+  historyPanel.value?.scrollIntoView({ block: 'nearest' })
+}
+
+async function loadHistory(cursor?: string) {
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const page = await api.notifications.getHistory(selectedId.value, cursor)
+    history.value = {
+      events: [...(history.value?.events ?? []), ...page.events],
+      nextCursor: page.nextCursor,
+    }
+  }
+  catch (cause) {
+    historyError.value = cause instanceof Error ? cause.message : 'Не удалось загрузить историю'
+  }
+  finally {
+    historyLoading.value = false
   }
 }
 
@@ -128,6 +195,89 @@ onBeforeUnmount(() => { latestRequest++ })
         </div>
       </section>
     </template>
+
+    <section class="card report history" aria-labelledby="notification-history">
+      <h3 id="notification-history" class="card-title">История уведомлений клиента</h3>
+      <form class="history-form" @submit.prevent="searchRecipient">
+        <label class="field">
+          <span class="field-label">Логин клиента</span>
+          <input
+            v-model.trim="username"
+            class="field-input"
+            type="text"
+            maxlength="40"
+            required
+            :disabled="historyLoading"
+          >
+        </label>
+        <button class="btn btn-primary" type="submit" :disabled="historyLoading">Найти</button>
+      </form>
+
+      <p v-if="historyLoading" class="card-text" role="status">Загружаем данные…</p>
+      <p v-if="historyError" class="card-text" role="alert">{{ historyError }}</p>
+      <template v-if="recipientNotifications">
+        <p v-if="recipientNotifications.notifications.length === 0" class="card-text">
+          В журнале нет уведомлений для «{{ searchedUsername }}».
+        </p>
+        <div v-else class="table-scroll">
+          <table>
+            <caption>Уведомления клиента «{{ searchedUsername }}»</caption>
+            <thead>
+              <tr><th scope="col">Уведомление</th><th scope="col">Последнее действие</th><th scope="col">Время</th><th scope="col">История</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in recipientNotifications.notifications" :key="item.notificationId">
+                <td>{{ item.title || `Уведомление №${item.notificationId}` }}</td>
+                <td>{{ eventNames[item.lastEventType] ?? item.lastEventType }}</td>
+                <td>{{ historyDateFormat.format(new Date(item.lastEventAt)) }}</td>
+                <td>
+                  <button class="btn btn-secondary" type="button" :disabled="historyLoading" @click="openHistory(item.notificationId)">
+                    Открыть
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <button
+          v-if="recipientNotifications.nextBefore"
+          class="btn btn-secondary history-more"
+          type="button"
+          :disabled="historyLoading"
+          @click="loadRecipientNotifications(recipientNotifications.nextBefore)"
+        >
+          Ещё уведомления
+        </button>
+      </template>
+      <div v-if="history" ref="historyPanel">
+        <p v-if="history.events.length === 0" class="card-text">Для уведомления №{{ selectedId }} событий нет.</p>
+        <div v-else class="table-scroll">
+          <table>
+            <caption>История уведомления №{{ selectedId }}</caption>
+            <thead>
+              <tr><th scope="col">Время</th><th scope="col">Действие</th><th scope="col">Кто выполнил</th><th scope="col">Правило</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="event in history.events" :key="event.eventId">
+                <td>{{ historyDateFormat.format(new Date(event.occurredAt)) }}</td>
+                <td>{{ eventNames[event.eventType] ?? event.eventType }}</td>
+                <td>{{ event.actorId }}</td>
+                <td>{{ event.ruleId ?? '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <button
+          v-if="history.nextCursor"
+          class="btn btn-secondary history-more"
+          type="button"
+          :disabled="historyLoading"
+          @click="loadHistory(history.nextCursor)"
+        >
+          Ещё события
+        </button>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -135,6 +285,10 @@ onBeforeUnmount(() => { latestRequest++ })
 .period { min-width: 180px; }
 .metrics { margin: 0 0 18px; }
 .report + .report { margin-top: 18px; }
+.history { margin-top: 18px; }
+.history-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.history-more { margin-top: 12px; }
+caption { padding: 10px 0; text-align: start; }
 .metrics dt { color: var(--color-text-secondary); font-size: 14px; }
 .metrics dd { margin: 8px 0 0; font-size: clamp(22px, 3vw, 32px); font-weight: 750; }
 .table-scroll { overflow-x: auto; }

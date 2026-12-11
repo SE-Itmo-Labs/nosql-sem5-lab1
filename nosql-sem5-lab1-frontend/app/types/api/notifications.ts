@@ -78,3 +78,24 @@ export interface NotificationReadAnalytics {
   byDay: (NotificationReadSummary & { day: string })[]
   topTags: { tag: string, count: number }[]
 }
+
+export interface NotificationHistoryPage {
+  events: {
+    eventId: string
+    eventType: string
+    occurredAt: string
+    actorId: string
+    ruleId: number | null
+  }[]
+  nextCursor: string | null
+}
+
+export interface RecipientNotificationsPage {
+  notifications: {
+    notificationId: string
+    title: string | null
+    lastEventType: string
+    lastEventAt: string
+  }[]
+  nextBefore: string | null
+}

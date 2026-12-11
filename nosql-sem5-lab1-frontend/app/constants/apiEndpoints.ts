@@ -63,5 +63,7 @@ export const API_ENDPOINTS = {
   adminNotifications: {
     base: '/api/v1/admin/notifications',
     readAnalytics: '/api/v1/admin/notifications/analytics/read-times',
+    history: '/api/v1/audit/events/by-notification',
+    historyNotifications: '/api/v1/audit/events/notifications',
   },
 } as const
