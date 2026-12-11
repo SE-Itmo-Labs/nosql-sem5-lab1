@@ -123,3 +123,24 @@ Cassandra возвращает сами события по полному кл�
 Администратор запрашивает события через `GET /api/v1/audit/events/by-actor`
 с параметрами `actorId`, `from`, `to`, `limit` и необязательным `cursor`.
 Границы периода и порядок страниц совпадают с поиском по типу.
+
+## Повтор экспериментов
+
+Команды выполняются из корня проекта при запущенном кластере. Скрипт использует
+имена сервисов Docker Compose и отдельный keyspace `lab3_experiments`.
+Для стека с другим именем передайте его через `COMPOSE_PROJECT_NAME`.
+
+```bash
+bash scripts/experiments/run.sh consistency > consistency.csv
+bash scripts/experiments/run.sh fault 1 > one-node-down.csv
+bash scripts/experiments/run.sh fault 2 > quorum-lost.csv
+bash scripts/experiments/run.sh boundary
+bash scripts/experiments/run.sh hot
+bash scripts/experiments/run.sh load > load.csv
+```
+
+`consistency` сравнивает доступность и задержку CQL-операций. `fault`
+временно останавливает указанное число реплик и возвращает их после замеров.
+`boundary` считает строки и показывает размер партиций в SSTable.
+`hot` выводит частоту обращений к партициям, а `load` измеряет throughput,
+среднее время и p95. Для короткого прогона используйте `load 100`.
