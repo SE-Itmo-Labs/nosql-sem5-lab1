@@ -13,8 +13,12 @@ import type { PageQuery, PageResponse } from './common'
 import type {
   CreateNotificationRequest,
   Notification,
+  NotificationHistoryPage,
   NotificationQuery,
+  NotificationReadAnalytics,
+  NotificationSearchQuery,
   NotificationStats,
+  RecipientNotificationsPage,
   UpdateNotificationRequest,
 } from './notifications'
 
@@ -49,6 +53,10 @@ export interface ApiClient {
     cancel(orderId: number): Promise<CinemaOrder>
   }
   notifications: {
+    getReadAnalytics(days: number): Promise<NotificationReadAnalytics>
+    getHistory(notificationId: string, cursor?: string): Promise<NotificationHistoryPage>
+    findHistoryByRecipient(username: string, before?: string): Promise<RecipientNotificationsPage>
+    search(query?: NotificationSearchQuery): Promise<PageResponse<Notification>>
     getAll(query?: NotificationQuery): Promise<PageResponse<Notification>>
     getByUser(userId: string, query?: PageQuery): Promise<PageResponse<Notification>>
     getById(id: number): Promise<Notification>

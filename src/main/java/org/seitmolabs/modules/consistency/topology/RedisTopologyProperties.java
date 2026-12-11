@@ -17,6 +17,14 @@ public class RedisTopologyProperties {
 
     private List<Node> nodes = new ArrayList<>();
 
+    public Node primary() {
+        var primaries = nodes.stream().filter(node -> node.getRole() == RedisNodeRole.PRIMARY).toList();
+        if (primaries.size() != 1) {
+            throw new IllegalStateException("Redis-топология должна содержать ровно один PRIMARY");
+        }
+        return primaries.getFirst();
+    }
+
     @Getter
     @Setter
     public static class Node {

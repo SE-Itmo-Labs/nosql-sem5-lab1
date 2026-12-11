@@ -6,6 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.redisson.api.RedissonClient;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.seitmolabs.common.exceptions.BadRequestException;
 import org.springframework.stereotype.Component;
 
@@ -22,6 +24,8 @@ public class RedisNodeRegistry {
 
     private final RedisTopologyProperties properties;
     private final RedisNodeClientFactory clientFactory;
+    private final RedissonClient primaryClient;
+    private final StringRedisTemplate primaryTemplate;
 
     private Map<RedisNodeId, RedisNodeClient> clients = Map.of();
 
@@ -31,39 +35,33 @@ public class RedisNodeRegistry {
     @PostConstruct
     void connect() {
         Map<RedisNodeId, RedisNodeClient> created = new LinkedHashMap<>();
-        List<RedisNodeClient> createdClients = new ArrayList<>();
-
+        List<RedisNodeClient> createdReplicas = new ArrayList<>();
+        primary = RedisNodeClient.of(properties.primary(), primaryClient, primaryTemplate);
 
         try {
             for (RedisTopologyProperties.Node definition : properties.getNodes()) {
                 validateDefinition(definition);
-                RedisNodeClient client = clientFactory.create(definition);
-                if (created.putIfAbsent(client.id(), client) != null) {
-                    client.close();
-                    throw new IllegalStateException("Повторяется Redis nodeId: " + client.id().value());
+                if (created.containsKey(new RedisNodeId(definition.getId()))) {
+                    throw new IllegalStateException("Повторяется Redis nodeId: " + definition.getId());
                 }
-                createdClients.add(client);
+                RedisNodeClient node = primary;
+                if (definition.getRole() == RedisNodeRole.REPLICA) {
+                    node = clientFactory.createReplica(definition);
+                    createdReplicas.add(node);
+                }
+                created.put(node.id(), node);
             }
-
-
-            List<RedisNodeClient> primaries = createdClients.stream()
-                    .filter(client -> client.role() == RedisNodeRole.PRIMARY)
-                    .toList();
-            if (primaries.size() != 1) {
-                throw new IllegalStateException("Redis-топология должна содержать ровно один PRIMARY");
-            }
-
-            primary = primaries.getFirst();
             clients = Collections.unmodifiableMap(created);
         } catch (RuntimeException exception) {
-            createdClients.forEach(RedisNodeClient::close);
+            createdReplicas.forEach(RedisNodeClient::close);
             throw exception;
         }
     }
 
     @PreDestroy
     void disconnect() {
-        clients.values().forEach(RedisNodeClient::close);
+        // Spring owns the shared primary client; the registry owns only replica clients.
+        replicas().forEach(RedisNodeClient::close);
     }
 
     public RedisNodeClient primary() {
